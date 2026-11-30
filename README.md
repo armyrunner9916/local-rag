@@ -2,11 +2,11 @@
 
 A **private, local document search** for Claude or any MCP client. Ask a plain question and get back the passages that answer it, each with its file, date, page and a relevance score. If nothing fits, it says "not in these documents" instead of guessing.
 
-**Nothing leaves your Mac.** Embeddings run on Ollama, the index is a LanceDB folder on disk, and search is one read-only MCP tool. No cloud service, no API keys, no accounts.
+**Indexing, embeddings, and search run on your Mac.** Ollama creates embeddings locally, LanceDB stores the index on disk, and one read-only MCP tool returns matching passages. If you use a hosted model to draft answers, your MCP client may send the question and retrieved excerpts to the model provider.
 
 ## Why local?
 
-Most "chat with your documents" tools upload your files to someone else's server. This one builds the index on your own machine, and your documents never go anywhere.
+The search tool builds and queries the index on your own machine without uploading the source files. The client handles answer generation separately. Use the included sample documents to try it, and check your client's data handling before connecting sensitive documents.
 
 - **Read-only.** The search tool can't write, delete, or read anything outside the index.
 - **Cites everything.** Every passage comes back with its file, date, page and score.
@@ -28,7 +28,8 @@ LanceDB folder (one table per collection, plus a keyword index)
 question --> hybrid search (meaning + exact words) --> relevance floor
    |                                     nothing passes? "not in these documents"
    v
-passages with file, date, page, score --> Claude writes the answer and cites them
+passages with file, date, page, score --> MCP client --> model drafts a cited answer
+                                          (a hosted model may receive these excerpts)
 ```
 
 ## Stack
