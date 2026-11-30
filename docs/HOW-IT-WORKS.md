@@ -1,0 +1,78 @@
+# How it works
+
+This is a short tour of what happens between "here are my documents" and "here are the passages that answer your question". Every setting mentioned here lives in `config.json` (start from `config.example.json`).
+
+## 1. Decide what's in and what's out
+
+Each collection lists its sources: folders (optionally recursive, filtered by file extension) or single files. Before anything is read, every candidate path goes through the **exclude guard**:
+
+- Built-in rules that a config can add to but never remove: `.env` files, private keys and keystores, SSH and cloud-credential folders, anything named like a credential, secret, token or password, and spreadsheets and data dumps (`.xlsx`, `.csv`, `.json`, `.sqlite` and similar).
+- Your own excluded folders and name patterns, globally (`exclude`) or per collection.
+
+Symlinks are resolved first, so a link can't sneak an excluded file in.
+
+The guard **tests itself before every build**. It checks a list of paths that must be refused (the built-in examples, a file inside each excluded folder, and any you add under `self_test.must_refuse`) and paths that must be allowed (your sources and `self_test.must_allow`). If any check is wrong, the build stops and the existing index is left alone.
+
+## 2. Read the text
+
+- PDFs are read **page by page**, so every passage keeps its page number. (No OCR: scanned PDFs come in empty.)
+- Word files: paragraphs plus table rows.
+- HTML: visible text only.
+- Markdown and plain text: as-is.
+
+## 3. Remove sensitive sentences
+
+`sensitive_terms` is a list of words or phrases (or `re:` regexes). With `sensitive_mode: "drop_sentence"`, any sentence containing one is removed before indexing; `skip_file` leaves the whole file out instead; `off` disables the screen. The build log records how many sentences were removed from each file.
+
+## 4. Cut into passages and label them
+
+Text is split into passages of about 400 tokens with a 60-token overlap, keeping paragraphs together where possible. Each passage gets labels:
+
+| Label | Where it comes from |
+| --- | --- |
+| `file_name` | The file's path relative to its source folder |
+| `page` | PDF page number (0 for other files) |
+| `date` | `date_overrides` in the config, else a date in the file name (`2025-04-14`, `Apr 14`, `April 2025`), else the file's modified date. A month and day without a year take the year from the file's own date. |
+| `status` | `superseded` if the file matches the collection's `labels.superseded` rule, else `final` |
+| `audience` | `internal` if the file matches `labels.internal`, else `general` |
+| `doc_kind` | First matching `kind_rules` entry, else `doc` |
+
+## 5. Embed and store
+
+Ollama turns each passage into a vector with the configured embedding model. Passages, labels and vectors go into a LanceDB table, plus a full-text (keyword) index on the passage text.
+
+Builds are all-or-nothing. The new table is written under a temporary name and checked (row count, both indexes answer a test query). Only then is it copied over the live table. If anything fails before that point, the temporary table is removed and the live table is untouched.
+
+## 6. Search
+
+A question is embedded with the same model and run as a **hybrid search**: vector similarity and keyword match, merged with reciprocal-rank fusion. By default, `superseded` and `internal` passages are filtered out before ranking; `include_superseded` and `include_internal` bring them back.
+
+If the question names a specific date (`2025-04-14`, `April 14`), passages carrying that date are pinned to the top.
+
+## 7. The relevance floor
+
+Hybrid search always returns *something*, so every candidate passage is checked against a floor:
+
+- it counts if its cosine similarity to the question is at least `floor`, **or**
+- its similarity is at least `lex_floor` **and** it contains a word from the question that is rare in this collection (in at most `rare_fraction` of passages; capitalized names typed in the question are allowed up to `name_fraction`).
+
+If nothing counts, the answer is **"not in these documents"**. Passages that count are returned with `match: "strong"` (similarity at or above `strong`) or `"weak"` (check that it really answers the question before relying on it).
+
+`calibrate_floor.py` runs your test questions and off-topic questions with the floor turned off and shows, for a grid of `floor` / `lex_floor` values, how many answerable questions keep an answer and how many off-topic questions leak through.
+
+## 8. Test it
+
+A questions file lists real questions with the file(s) that should answer them, plus off-topic questions that should not be answered. `eval.py` reports:
+
+- **hit@1**: the first passage came from an expected file
+- **hit@3**: an expected file was in the top three
+- **MRR**: mean reciprocal rank of the first expected file
+- **off-topic leaks**: off-topic questions that got an answer instead of "not in these documents"
+
+## 9. Keep it fresh
+
+`refresh.py` rebuilds every collection, reruns each collection's questions and compares the scores with the first clean run (saved as a baseline). A failed build or a drop beyond the allowed margin is reported as a problem and the script exits non-zero, so a scheduler can alert you.
+
+## Optional: live files
+
+Some answers must never come from an old document, such as current prices. `live_files` lets you name a question pattern and a few files; matching questions are answered from those files, read at question time, instead of from the index. It's empty by default.

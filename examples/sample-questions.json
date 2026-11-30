@@ -1,0 +1,29 @@
+{
+  "_readme": "Test questions for the sample collection. 'expected' lists the file names that count as a correct source (exact name, or a regex with a 're:' prefix). 'flags' passes search options such as include_internal. Off-topic questions should come back 'not in these documents'.",
+  "collection": "sample",
+  "questions": [
+    {"q": "What safety gear must crew members wear when using a string trimmer?", "expected": ["employee-handbook.md"]},
+    {"q": "How do I request paid time off?", "expected": ["employee-handbook.md"]},
+    {"q": "What happens to scheduled mowing on a rain day?", "expected": ["employee-handbook.md"]},
+    {"q": "How do crew members check out equipment from the shop?", "expected": ["employee-handbook.md"]},
+    {"q": "When are timesheets due each week?", "expected": ["employee-handbook.md"]},
+    {"q": "How much does weekly lawn mowing cost for a standard yard?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "What does spring core aeration cost?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "How much is mulch installation per cubic yard?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "When is payment due on an invoice?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "Is there a discount for prepaying the full mowing season?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "What did the crew meeting decide about the summer start time?", "expected": ["crew-meeting-recap-2025-04-14.md"]},
+    {"q": "Why was the gate check added to the job sheet?", "expected": ["crew-meeting-recap-2025-04-14.md"]},
+    {"q": "Which new mower did the team agree to buy?", "expected": ["crew-meeting-recap-2025-04-14.md"]},
+    {"q": "What was decided about irrigation certification at the crew meeting on 2025-04-14?", "expected": ["crew-meeting-recap-2025-04-14.md"]},
+    {"q": "What gross margin do we target on recurring maintenance contracts?", "expected": ["pricing-margins-internal.md"],
+     "flags": {"include_internal": true}}
+  ],
+  "off_topic": [
+    "How many moons does Jupiter have?",
+    "Who wrote the novel Moby-Dick?",
+    "What year did the Berlin Wall fall?",
+    "How do I set up a Python virtual environment on Windows?",
+    "What's a good recipe for vegetable curry?"
+  ]
+}

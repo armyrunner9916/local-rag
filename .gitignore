@@ -1,0 +1,24 @@
+# Your settings and data. Never commit these.
+config.json
+.env
+.env.*
+lancedb/
+data/
+sources/
+ollama-models/
+logs/
+receipts/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Build notes with real names in them
+PLAN.md
+REPORT-*.md
+
+# macOS, editors, tooling
+.DS_Store
+.claude/
+*.log

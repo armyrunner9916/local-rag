@@ -1,0 +1,123 @@
+{
+  "_readme": "Copy to config.json and edit. Relative paths are relative to this repo folder; ~ is expanded. Keys starting with _ are notes and are ignored.",
+
+  "db_dir": "lancedb",
+  "logs_dir": "logs",
+  "default_collection": "sample",
+
+  "ollama": {
+    "url": "http://127.0.0.1:11434",
+    "bin": "ollama",
+    "models_dir": "",
+    "_models_dir": "Optional. If set, a server this tool starts uses OLLAMA_MODELS=<models_dir>. Leave empty to use Ollama's default.",
+    "embed_model": "qwen3-embedding:0.6b",
+    "doc_template": "{}",
+    "query_template": "Instruct: Given a question about these documents, retrieve passages that answer it\nQuery: {}",
+    "batch_size": 16,
+    "start_wait_seconds": 20
+  },
+
+  "chunking": {
+    "encoding": "cl100k_base",
+    "target_tokens": 400,
+    "overlap_tokens": 60,
+    "min_chars": 40
+  },
+
+  "search": {
+    "_floor": "A passage counts if cosine >= floor, or cosine >= lex_floor and it contains a question word that is rare in the collection. Each collection can override floor and lex_floor. Tune with calibrate_floor.py.",
+    "floor": 0.52,
+    "lex_floor": 0.40,
+    "strong": 0.60,
+    "rare_fraction": 0.05,
+    "name_fraction": 0.25,
+    "rare_min_chunks": 3,
+    "candidates_min": 15,
+    "max_top_k": 20,
+    "not_found_message": "not in these documents"
+  },
+
+  "exclude": {
+    "_note": "Always refused, on top of the built-in rules for .env files, keys, credentials, secrets, tokens, passwords, spreadsheets and data dumps (see ingest.py). Patterns are case-insensitive regexes on the full path.",
+    "dirs": [
+      "examples/sample-docs/private"
+    ],
+    "name_patterns": [
+      "(^|/)do[-_ ]not[-_ ]index",
+      "(^|/)node_modules/",
+      "(^|/)\\.git/",
+      "\\.bak$"
+    ],
+    "self_test": {
+      "_note": "Extra paths that must always be refused. The self-test also checks the built-in rules and every excluded folder, and runs before every build.",
+      "must_refuse": [
+        "examples/sample-docs/private/notes.md",
+        "examples/sample-docs/DO-NOT-INDEX draft.md"
+      ]
+    }
+  },
+
+  "sensitive_terms": [
+    "salary",
+    "bank account",
+    "routing number",
+    "social security",
+    "medical",
+    "diagnosis",
+    "re:\\bdate of birth\\b"
+  ],
+
+  "collections": {
+    "sample": {
+      "description": "Made-up documents for a fictional landscaping company, to try the tool out.",
+      "table": "sample",
+      "sources": [
+        {
+          "type": "folder",
+          "path": "examples/sample-docs",
+          "recursive": false,
+          "extensions": [".md", ".pdf", ".docx", ".txt", ".html", ".csv"]
+        }
+      ],
+      "exclude_dirs": [],
+      "exclude_name_patterns": [],
+      "sensitive_terms": [],
+      "sensitive_mode": "drop_sentence",
+      "_sensitive_mode": "drop_sentence removes matching sentences; skip_file leaves out any file that mentions a term; off disables it.",
+      "labels": {
+        "superseded": {
+          "files": [],
+          "name_patterns": ["(^|[-_ .])old([-_ .]|$)", "superseded"]
+        },
+        "internal": {
+          "files": ["pricing-margins-internal.md"],
+          "name_patterns": ["(^|[-_ .])internal([-_ .]|$)"]
+        }
+      },
+      "kind_rules": [
+        {"pattern": "handbook", "kind": "handbook"},
+        {"pattern": "price|pricing", "kind": "pricing"},
+        {"pattern": "recap|meeting|minutes", "kind": "meeting recap"},
+        {"pattern": "guide|checklist", "kind": "guide"}
+      ],
+      "date_overrides": {
+        "service-price-sheet.pdf": "2025-03-01",
+        "service-price-sheet-OLD-2024.md": "2024-02-01"
+      },
+      "floor": 0.52,
+      "lex_floor": 0.40,
+      "questions": "examples/sample-questions.json",
+      "self_test": {
+        "must_allow": ["examples/sample-docs/employee-handbook.md"]
+      }
+    }
+  },
+
+  "live_files": {
+    "_note": "Optional. When a question matches question_pattern, the answer comes from these files (read live) instead of the index, for facts like current prices that must never come from an old document. Empty by default.",
+    "question_pattern": "",
+    "files": [],
+    "max_chars": 4000,
+    "note": "Answered from the live files, not the document index."
+  }
+}
