@@ -1,0 +1,34 @@
+# Business-document acceptance benchmark
+
+This small benchmark exercises the fictional landscaping documents in `examples/sample-docs`. It includes everyday questions, current and old pricing, internal-only information, unrelated questions, and plausible business questions that the sample documents do not answer. It is a starting point for finding failures, not a certification of accuracy, privacy, or performance. No results are claimed without a run.
+
+## Run on an isolated index
+
+Install the dependencies and start Ollama with `qwen3-embedding:0.6b`, as described in the README. From the repository root, the following creates a temporary config, database, and log folder; it does not replace your normal index. Keep the terminal open so `BENCH_DIR` is available for the commands below.
+
+```bash
+BENCH_DIR="$(mktemp -d)"
+export BENCH_DIR
+.venv/bin/python -I -c 'import json, os, pathlib; p = pathlib.Path(os.environ["BENCH_DIR"]); c = json.loads(pathlib.Path("config.example.json").read_text()); c["db_dir"] = str(p / "db"); c["logs_dir"] = str(p / "logs"); (p / "config.json").write_text(json.dumps(c, indent=2))'
+
+.venv/bin/python -I ingest.py --config "$BENCH_DIR/config.json" --collection sample --list
+.venv/bin/python -I ingest.py --config "$BENCH_DIR/config.json" --collection sample
+.venv/bin/python -I eval.py --config "$BENCH_DIR/config.json" --collection sample --questions examples/business-benchmark.json --json
+```
+
+The final command prints each case and a summary, and writes detailed results to `$BENCH_DIR/logs/eval_sample.json`. Check the `--list` output: the CSV must be refused, and the old and internal examples should have the appropriate labels. Relative paths in the example configuration resolve from the repository, even though the temporary config is elsewhere. This benchmark assumes the stock example config and no enabled live-file route.
+
+## Review and record results
+
+Record the commit, date, machine/OS, Python and Ollama versions, embedding model and settings, question file version, number of indexed documents and passages, build time, and the summary counts and MRR. Save the detailed results alongside the record. For comparisons, use the same corpus, config, model, and questions; if any change, record that and rebuild the isolated index. Measure query latency separately if it matters. Avoid publishing real questions, file paths, logs, or documents without reviewing them for sensitive information.
+
+- **Hit@1 and hit@3** count questions for which a listed expected file appears at rank 1 or in the first three results; MRR summarizes the rank of the first expected file. These are file-level measures: a matching file may contain the wrong passage or an obsolete answer.
+- **Off-topic leaks** count questions expected to return no passages that instead return results. The plausible-but-unanswered questions are deliberately difficult: a relevant-looking passage does not necessarily answer the question. Inspect each case and document false positives and false negatives rather than tuning to this tiny set alone.
+- The two old-price questions explicitly request `include_superseded`; the two margin questions explicitly request `include_internal`. Review the per-question result labels in the JSON log. For ordinary questions, verify that no returned result has `status: superseded` or `audience: internal`. For the flagged cases, confirm whether the intended file was found; an opt-in permits a result but does not guarantee one.
+- The date-specific snow-removal question is a near miss: a meeting on that date exists, but it does not decide snow removal. It should not be treated as answered merely because a passage shares the date.
+
+After a run, delete the temporary directory only when you no longer need its results: `rm -r "$BENCH_DIR"`. The database and logs contain copies or derivatives of indexed material.
+
+## Human review and future evaluation
+
+For each returned passage, a reviewer should record whether it actually supports the answer, whether the answer is current for the question, whether the cited page/date is correct, and whether any excluded or sensitive content appeared. Record unsupported and incomplete answers separately from correct abstentions. A stronger automated benchmark would annotate exact answer spans and acceptable source versions, measure passage-level precision and recall, exercise filtered results and live files explicitly, and use a held-out set for threshold selection. The included evaluator does not grade generated answers, guarantee that all private data was removed, or prove a fact is absent when retrieval returns nothing.

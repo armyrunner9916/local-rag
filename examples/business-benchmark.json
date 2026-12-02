@@ -1,0 +1,27 @@
+{
+  "_readme": "Fictional business retrieval benchmark; expected names identify relevant sources, not verified answer passages. See docs/BENCHMARK.md for the protocol and limitations.",
+  "collection": "sample",
+  "questions": [
+    {"q": "What protective gear does a string trimmer operator need?", "expected": ["employee-handbook.md"]},
+    {"q": "How far ahead must a full-time crew member request vacation?", "expected": ["employee-handbook.md"]},
+    {"q": "When is the deadline for weekly timesheets?", "expected": ["employee-handbook.md"]},
+    {"q": "What is the current weekly mowing price for a standard yard?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "What is the current price of spring core aeration?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "How many days do customers have to pay an invoice?", "expected": ["service-price-sheet.pdf"]},
+    {"q": "What summer start time did the crew agree on at the meeting on 2025-04-14?", "expected": ["crew-meeting-recap-2025-04-14.md"]},
+    {"q": "What check was added after the customer's dog got out?", "expected": ["crew-meeting-recap-2025-04-14.md"]},
+    {"q": "What was the 2024 weekly mowing price for a standard yard?", "expected": ["service-price-sheet-OLD-2024.md"], "flags": {"include_superseded": true}},
+    {"q": "What was the 2024 spring aeration price?", "expected": ["service-price-sheet-OLD-2024.md"], "flags": {"include_superseded": true}},
+    {"q": "What is the target gross margin on recurring maintenance contracts?", "expected": ["pricing-margins-internal.md"], "flags": {"include_internal": true}},
+    {"q": "What is the minimum size of a one-time job?", "expected": ["pricing-margins-internal.md"], "flags": {"include_internal": true}}
+  ],
+  "off_topic": [
+    "How many moons does Jupiter have?",
+    "Who wrote Moby-Dick?",
+    "What is the price of snow removal?",
+    "What is the company's refund policy for cancelled landscaping services?",
+    "What time is the weekly payroll deposited into employee bank accounts?",
+    "What did the team decide about snow removal on 2025-04-14?",
+    "How much is the employee vision insurance premium?"
+  ]
+}
