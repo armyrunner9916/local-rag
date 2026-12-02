@@ -5,7 +5,7 @@ config loader and the Ollama helpers). Search reads only the LanceDB folder and,
 optional "live files". It writes one thing: a line in <logs_dir>/search-errors.jsonl when a search fails.
 If Ollama isn't running, it starts `ollama serve` in the background.
 """
-import datetime as dt, json, math, os, re, shutil, subprocess, sys, time, traceback
+import datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, time, traceback
 from pathlib import Path
 
 import httpx
@@ -58,6 +58,28 @@ def collection_config(name, cfg=None):
 
 def table_name(name, cfg=None):
     return collection_config(name, cfg).get("table", name)
+
+
+def active_table_name(table, cfg=None):
+    """Resolve a logical table to the last completely published build.
+
+    Legacy indexes have no pointer and continue to use the original table name.
+    A malformed pointer is an error: silently using a stale table is unsafe.
+    """
+    path = table_pointer_path(table, cfg)
+    try:
+        pointer = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return table
+    physical = pointer.get("active")
+    if pointer.get("logical") != table or not isinstance(physical, str) or not physical.startswith(table + "__build_"):
+        raise ValueError(f"invalid active table pointer: {path}")
+    return physical
+
+
+def table_pointer_path(table, cfg=None):
+    key = hashlib.sha256(table.encode("utf-8")).hexdigest()
+    return db_dir(cfg) / (".local-rag-active-" + key + ".json")
 
 
 def db_dir(cfg=None):
@@ -177,14 +199,15 @@ def rare_terms(collection, q):
     """Question words that are rare in the collection (document frequency, cached). Capitalized names typed in
     the question count too, as long as they appear in at most `name_fraction` of the chunks."""
     s = search_settings()
-    if collection not in _df:
+    cache_key = (collection, active_table_name(table_name(collection)))
+    if cache_key not in _df:
         import collections as C
         texts = _table(collection).to_arrow().column("text").to_pylist()   # read-only
         cnt = C.Counter()
         for t in texts:
             cnt.update(set(_tokens(t)))
-        _df[collection] = (cnt, len(texts))
-    cnt, n = _df[collection]
+        _df[cache_key] = (cnt, len(texts))
+    cnt, n = _df[cache_key]
     lo = int(s["rare_min_chunks"])
     rare = {w for w in set(_tokens(q)) if 0 < cnt[w] <= max(lo, int(float(s["rare_fraction"]) * n))}
     names = {w.lower() for w in re.findall(r"(?<![.?!]\s)(?<!^)\b[A-Z][a-zA-Z\-]{2,}", q.strip())}
@@ -301,7 +324,7 @@ def _table(collection):
     import lancedb
     if _db is None:
         _db = lancedb.connect(str(db_dir()))
-    return _db.open_table(table_name(collection))
+    return _db.open_table(active_table_name(table_name(collection)))
 
 
 def _where(include_internal, include_superseded, extra=()):
