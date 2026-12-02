@@ -303,14 +303,16 @@ def build_phase(name, timings, heartbeat_seconds=15):
 
 
 def write_table(table, rows, vecs, timings=None):
-    import lancedb
-    from lancedb.index import FTS
-    db = lancedb.connect(str(R.db_dir()))
+    def stage(label):
+        return build_phase(label, timings) if timings is not None else nullcontext()
+    with stage("load LanceDB"):
+        import lancedb
+        from lancedb.index import FTS
+    with stage("connect to database"):
+        db = lancedb.connect(str(R.db_dir()))
     # Never mutate a table that a search might be using. A unique table is built,
     # indexed, and checked before a single atomic pointer replacement publishes it.
     staged = f"{table}__build_{uuid.uuid4().hex}"
-    def stage(label):
-        return build_phase(label, timings) if timings is not None else nullcontext()
     with stage("create staged table"):
         t = db.create_table(staged, data=[dict(r, vector=v) for r, v in zip(rows, vecs)])
     with stage("create keyword index"):

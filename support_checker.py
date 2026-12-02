@@ -44,9 +44,13 @@ def local_json(url, path, payload=None, timeout=180):
 def check(question, passage, *, model='qwen2.5:1.5b', url='http://127.0.0.1:11434'):
     url = validate_local_url(url)
     request = {'model': model, 'stream': False, 'format': SCHEMA,
-               'options': {'temperature': 0, 'num_predict': 256},
+               'options': {'temperature': 0, 'num_predict': 256, 'num_ctx': 4096},
                'messages': [{'role': 'system', 'content': SYSTEM},
                             {'role': 'user', 'content': json.dumps({'question': question, 'passage': passage}, ensure_ascii=False)}]}
+    # Qwen 3.5 exposes separate thinking and final-answer fields. Ask for its non-thinking mode
+    # so the benchmark's limited output budget is used for the structured verdict.
+    if model.lower().split(':', 1)[0] == 'qwen3.5':
+        request['think'] = False
     data = local_json(url, '/api/chat', request)
     try:
         result = json.loads(data['message']['content'])

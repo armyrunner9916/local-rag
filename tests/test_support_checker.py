@@ -40,6 +40,31 @@ class SupportCheckerTests(unittest.TestCase):
         self.assertTrue(result['supported'])
         self.assertEqual(post.call_args.args[2]['model'], 'mock')
         self.assertEqual(post.call_args.args[2]['format'], checker.SCHEMA)
+        self.assertEqual(post.call_args.args[2]['options']['num_ctx'], 4096)
+
+    def test_qwen35_requests_non_thinking_json(self):
+        with patch.object(checker, 'local_json', return_value=response({'supported': False, 'evidence': ''})) as post:
+            checker.check('When?', 'No time.', model='qwen3.5:0.8b')
+        self.assertIs(post.call_args.args[2]['think'], False)
+        with patch.object(checker, 'local_json', return_value=response({'supported': False, 'evidence': ''})) as post:
+            checker.check('When?', 'No time.', model='qwen2.5:1.5b')
+        self.assertNotIn('think', post.call_args.args[2])
+
+    def test_model_name_normalization_preserves_namespaces(self):
+        self.assertEqual(compare_support.canonical_model_name('LiquidAI/lfm2.5-1.2b-instruct'),
+                         'liquidai/lfm2.5-1.2b-instruct:latest')
+        self.assertEqual(compare_support.canonical_model_name('liquidai/lfm2.5-1.2b-instruct:latest'),
+                         'liquidai/lfm2.5-1.2b-instruct:latest')
+        self.assertNotEqual(compare_support.canonical_model_name('one/model'),
+                            compare_support.canonical_model_name('two/model'))
+
+    def test_memory_snapshot_is_only_for_requested_model(self):
+        payload = {'models': [{'name': 'other:latest', 'size': 900},
+                              {'name': 'liquidai/model:latest', 'size': 100, 'size_vram': 80, 'context_length': 4096}]}
+        result = compare_support.memory_snapshot('LiquidAI/model', payload)
+        self.assertEqual(result['size_bytes'], 100)
+        self.assertEqual(result['size_vram_bytes'], 80)
+        self.assertIsNone(compare_support.memory_snapshot('absent', payload))
 
     def test_rejects_unsupported_quote_and_invalid_data(self):
         for value in ({'supported': True, 'evidence': 'made up quotation'},

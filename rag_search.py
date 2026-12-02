@@ -5,8 +5,9 @@ config loader and the Ollama helpers). Search reads only the LanceDB folder and,
 optional "live files". It writes one thing: a line in <logs_dir>/search-errors.jsonl when a search fails.
 If Ollama isn't running, it starts `ollama serve` in the background.
 """
-import datetime as dt, hashlib, json, math, os, re, shutil, subprocess, sys, time, traceback
+import datetime as dt, hashlib, http.client, json, math, os, re, shutil, subprocess, sys, time, traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -125,8 +126,25 @@ def _ollama(cfg=None):
 
 
 def ollama_up(timeout=1.5):
+    url = _ollama()['url']
+    parsed = urlsplit(url)
+    if (parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost', '::1')
+            and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment):
+        # Direct loopback HTTP does not need a TLS certificate store or proxy discovery.
+        connection = None
+        try:
+            connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
+            connection.request('GET', parsed.path.rstrip('/') + '/api/version')
+            response = connection.getresponse()
+            response.read()
+            return response.status == 200
+        except (OSError, http.client.HTTPException, ValueError):
+            return False
+        finally:
+            if connection:
+                connection.close()
     try:
-        return httpx.get(f"{_ollama()['url']}/api/version", timeout=timeout).status_code == 200
+        return httpx.get(f"{url}/api/version", timeout=timeout).status_code == 200
     except httpx.HTTPError:
         return False
 
