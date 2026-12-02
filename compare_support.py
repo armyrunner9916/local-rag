@@ -76,12 +76,14 @@ def checker_summary(rows, model, dataset):
     missed = []
     leaked = []
     details = []
+    calls = 0
     start = time.perf_counter()
     for n, row in enumerate(rows, 1):
         candidates = row['response']['results'][:3]
         accepted, failed = [], []
         print(f'  Checking {dataset} question {n}/{len(rows)} ({len(candidates)} passages)...', flush=True)
         for result in candidates:
+            calls += 1
             try:
                 verdict = S.check(row['question'], result['text'], model=model)
                 if verdict['supported']:
@@ -108,22 +110,25 @@ def checker_summary(rows, model, dataset):
             'unanswerable': negative, 'unanswerable_with_accepted_passages': leaks,
             'questions_with_checker_errors': uncertain, 'checker_errors': errors,
             'missed_questions': missed, 'accepted_for_unanswerable': leaked,
-            'seconds': round(time.perf_counter() - start, 2), 'details': details}
+            'seconds': round(time.perf_counter() - start, 2), 'candidate_checks': calls, 'details': details}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--checker-model', default='qwen2.5:1.5b')
+    ap.add_argument('--checker-model', action='append', help='local model to evaluate; repeat to compare multiple models (default: qwen2.5:1.5b)')
     ap.add_argument('--dataset', choices=[name for name, _, _ in DATASETS],
                     help='run only this question set (default: all sets)')
     a = ap.parse_args()
+    models = a.checker_model or ['qwen2.5:1.5b']
+    if len(set(models)) != len(models):
+        ap.error('each checker model must be distinct')
     datasets = [entry for entry in DATASETS if a.dataset is None or entry[0] == a.dataset]
     try:
         available = S.local_json('http://127.0.0.1:11434', '/api/tags', timeout=5)
         names = {x.get('name') for x in available.get('models', [])}
     except (http.client.HTTPException, OSError, ValueError) as exc:
         raise SystemExit(f'Cannot reach local Ollama: {exc}')
-    for name in ('qwen3-embedding:0.6b', a.checker_model):
+    for name in ('qwen3-embedding:0.6b', *models):
         if name not in names:
             raise SystemExit(f'Model {name!r} is not installed; pull it with ollama pull {name}')
     root = Path(tempfile.mkdtemp(prefix='local-rag-support-'))
@@ -148,12 +153,15 @@ def main():
                 rain = next(row for row in rows if row['question'] == 'What happens to mowing when it rains?')
                 files = [{'file': x['file'], 'score': x['score']} for x in rain['response']['results']]
                 print(f'RAIN {mode}: {json.dumps(files)}', flush=True)
-    for dataset, _, _ in datasets:
-        rows = all_rows[('simple_s', dataset)]
-        result = checker_summary(rows, a.checker_model, dataset)
-        (root / f'{dataset}-checker.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
-        printable = {k: v for k, v in result.items() if k != 'details'}
-        print(f'SUPPORT_CHECKER {dataset}: {json.dumps(printable)}', flush=True)
+    for index, model in enumerate(models, 1):
+        print(f'\nCHECKER MODEL: {model}', flush=True)
+        for dataset, _, _ in datasets:
+            rows = all_rows[('simple_s', dataset)]
+            result = checker_summary(rows, model, dataset)
+            result['model'] = model
+            (root / f'{dataset}-checker-{index}.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+            printable = {k: v for k, v in result.items() if k != 'details'}
+            print(f'SUPPORT_CHECKER {dataset}: {json.dumps(printable)}', flush=True)
     print(f'Detailed checker verdicts: {root}', flush=True)
     print('Checker errors are unknown results, not abstentions. Candidate support judgments are not verified answers.', flush=True)
     print('The comparison uses small fictional sets and an experimental single-s word rule.', flush=True)

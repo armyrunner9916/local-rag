@@ -68,6 +68,20 @@ class SupportCheckerTests(unittest.TestCase):
         self.assertEqual(summary['unanswerable_with_accepted_passages'], 0)
         self.assertEqual(summary['questions_with_checker_errors'], 1)
 
+    def test_models_receive_same_candidates(self):
+        rows = [{'question': 'When?', 'kind': 'answerable', 'expected': ['a.md'], 'expected_text': 'due Friday',
+                 'response': {'results': [{'file': 'a.md', 'text': 'The payment is due Friday.'}]}}]
+        def verdict(question, passage, model):
+            return {'supported': model == 'larger', 'evidence': 'due Friday' if model == 'larger' else ''}
+        with patch.object(compare_support.S, 'check', side_effect=verdict) as check:
+            smaller = compare_support.checker_summary(rows, 'smaller', 'sample')
+            larger = compare_support.checker_summary(rows, 'larger', 'sample')
+        self.assertEqual(smaller['supporting_hit3'], 0)
+        self.assertEqual(larger['supporting_hit3'], 1)
+        self.assertEqual(smaller['candidate_checks'], 1)
+        self.assertEqual(larger['candidate_checks'], 1)
+        self.assertEqual(check.call_args_list[0].args, check.call_args_list[1].args)
+
 
 if __name__ == '__main__':
     unittest.main()

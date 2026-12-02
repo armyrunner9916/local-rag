@@ -40,6 +40,18 @@ The script builds isolated indexes for the fictional sample, bicycle-workshop, a
 
 To rerun just the fresh pet-boarding set after an interrupted run, use `.venv/bin/python -I compare_support.py --dataset fresh-corpus`. This makes a new temporary index and does not resume individual model calls. The checker uses a direct loopback HTTP connection and does not require a TLS certificate store; the separate ingestion and embedding code has its own dependencies and error handling.
 
+To compare two checker models on the same retrieved passages, install both and pass the option twice:
+
+```bash
+ollama pull qwen2.5:1.5b
+ollama pull qwen2.5:7b
+.venv/bin/python -I compare_support.py --checker-model qwen2.5:1.5b --checker-model qwen2.5:7b
+```
+
+The script collects candidates once before running either checker. It reports the number of candidate checks, total checker wall time, answerable passages retained, unanswerable questions with accepted passages and errors. A checker error is an unknown result, not a correct rejection; timing includes model load and is affected by run order and caching. The 7B model requires a separate download and can take longer. Results may differ between runs and need manual review.
+
+Builds print each phase and an elapsed-time heartbeat while it is running. The build log includes `phase_seconds`: the Ollama check, passage embedding, and table creation, keyword indexing, validation and publication. `write and publish index` is an aggregate containing the individual table/index phases, so do not add it to those subphases. `embed_seconds` is a legacy field that includes all these phases, not embedding alone. Progress identifies where time is spent; it cannot by itself explain why a stage is slow.
+
 The simple rule only removes a trailing `s` from some longer English words. It can conflate unrelated words and does not handle most inflections, synonyms, or languages. It is disabled by default. The checker can be wrong even when it quotes real text. It validates that a positive verdict includes an exact passage quotation, but that alone does not establish that the quotation answers the question. Invalid responses, missing quotations and request failures are reported as errors, not successful abstentions. The reported checker score only considers up to three candidates, and a supporting-text marker is not full answer evaluation.
 
 The fresh corpus was written before this checker was run; it is public, small, synthetic, and not a blinded independent test. Use additional independently authored material and review passages manually before adopting a rule. The script and detailed verdicts may contain questions, document names, and quoted text; protect or delete them as appropriate. Never include sensitive documents in a test that you plan to share without reviewing data handling first.

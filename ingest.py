@@ -11,7 +11,8 @@ Usage:
   .venv/bin/python -I ingest.py --collection sample --selftest run only the exclude-guard self-test
   --config PATH   default config.json, or config.example.json if config.json doesn't exist
 """
-import argparse, datetime as dt, hashlib, json, os, re, sys, tempfile, time, uuid
+import argparse, datetime as dt, hashlib, json, os, re, sys, tempfile, threading, time, uuid
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I leaves the script folder off sys.path
@@ -276,31 +277,62 @@ def build_rows(name, ccfg, files, chunker, skipped, cfg):
 
 
 # ---- Build (publish a validated table only on success) -----------------------
-def write_table(table, rows, vecs):
+@contextmanager
+def build_phase(name, timings, heartbeat_seconds=15):
+    """Report progress during a potentially slow build phase without interrupting it."""
+    start = time.monotonic()
+    stop = threading.Event()
+    print(f"  {name}: started", flush=True)
+
+    def heartbeat():
+        while not stop.wait(heartbeat_seconds):
+            print(f"  {name}: still running ({time.monotonic() - start:.0f}s)", flush=True)
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield
+    except BaseException:
+        print(f"  {name}: failed after {time.monotonic() - start:.2f}s", flush=True)
+        raise
+    finally:
+        stop.set()
+        thread.join()
+        timings[name] = round(time.monotonic() - start, 2)
+    print(f"  {name}: complete in {timings[name]:.2f}s", flush=True)
+
+
+def write_table(table, rows, vecs, timings=None):
     import lancedb
     from lancedb.index import FTS
     db = lancedb.connect(str(R.db_dir()))
     # Never mutate a table that a search might be using. A unique table is built,
     # indexed, and checked before a single atomic pointer replacement publishes it.
     staged = f"{table}__build_{uuid.uuid4().hex}"
-    t = db.create_table(staged, data=[dict(r, vector=v) for r, v in zip(rows, vecs)])
-    t.create_index("text", config=FTS(), replace=True)
-    if t.count_rows() != len(rows):
-        raise RuntimeError(f"staged table has {t.count_rows()} rows, expected {len(rows)}")
-    t.search(query_type="hybrid").vector(vecs[0]).text("test").limit(1).to_list()
+    def stage(label):
+        return build_phase(label, timings) if timings is not None else nullcontext()
+    with stage("create staged table"):
+        t = db.create_table(staged, data=[dict(r, vector=v) for r, v in zip(rows, vecs)])
+    with stage("create keyword index"):
+        t.create_index("text", config=FTS(), replace=True)
+    with stage("validate staged index"):
+        if t.count_rows() != len(rows):
+            raise RuntimeError(f"staged table has {t.count_rows()} rows, expected {len(rows)}")
+        t.search(query_type="hybrid").vector(vecs[0]).text("test").limit(1).to_list()
     pointer = R.table_pointer_path(table)
     # Temp file and pointer share a directory/filesystem, so os.replace is atomic.
     # Retain old and failed staged tables: readers may still hold them, and removing
     # one after an ambiguous publish failure could delete the newly active table.
     tmp_path = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=pointer.parent,
-                                         prefix=".local-rag-pointer-", delete=False) as f:
-            tmp_path = f.name
-            json.dump({"logical": table, "active": staged}, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, pointer)
+        with stage("publish index"):
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=pointer.parent,
+                                             prefix=".local-rag-pointer-", delete=False) as f:
+                tmp_path = f.name
+                json.dump({"logical": table, "active": staged}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, pointer)
     finally:
         if tmp_path:
             try:
@@ -339,18 +371,24 @@ def main():
     if not rows:
         sys.exit("no passages to index; nothing built, previous table kept")
     table = R.table_name(a.collection, cfg)
-    t0 = time.time()
+    t0 = time.monotonic()
+    timings = {}
     try:
-        R.ensure_ollama()
-        vecs = embed_rows(rows)
-        n = write_table(table, rows, vecs)
+        with build_phase("check Ollama", timings):
+            R.ensure_ollama()
+        with build_phase("embed passages", timings):
+            vecs = embed_rows(rows)
+        with build_phase("write and publish index", timings):
+            n = write_table(table, rows, vecs, timings)
     except Exception as e:
         msg = " ".join(str(e).split("\n")[0].split())[:300]
         sys.exit(f"build failed ({type(e).__name__}: {msg}); previous table kept")
     stats = {"built_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "collection": a.collection,
              "table": table, "model": cfg.get("ollama", {}).get("embed_model"), "files": [r for _, r in files],
              "skipped": skipped, "chunks": n, "tokens": sum(r["tokens"] for r in rows),
-             "sensitive_sentences_removed": removed, "embed_seconds": round(time.time() - t0, 1),
+             # embed_seconds is retained for existing consumers; historically it included all build phases.
+             "sensitive_sentences_removed": removed, "embed_seconds": round(time.monotonic() - t0, 1),
+             "phase_seconds": timings,
              "status_counts": {s: sum(1 for r in rows if r["status"] == s) for s in sorted({r["status"] for r in rows})},
              "audience_counts": {s: sum(1 for r in rows if r["audience"] == s) for s in sorted({r["audience"] for r in rows})}}
     d = R.logs_dir(cfg)
