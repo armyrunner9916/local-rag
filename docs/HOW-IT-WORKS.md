@@ -58,7 +58,9 @@ Hybrid search always returns *something*, so every candidate passage is checked 
 
 If nothing counts, the tool reports that no sufficiently relevant passage was found. This means no candidate passed the configured floor; it does not prove the answer is absent. Passages that count are returned with `match: "strong"` (similarity at or above `strong`) or `"weak"`. Neither label verifies that a passage answers the question; check the source before relying on it.
 
-`calibrate_floor.py` runs your test questions and off-topic questions with the floor turned off and shows, for a grid of `floor` / `lex_floor` values, how many answerable questions keep an answer and how many off-topic questions leak through.
+An **experimental** `weak_min_evidence: 2` rule requires weak passages to share at least two distinct question words, excluding dates, numbers and certain broad context words. Strong passages still use the existing floor. This may suppress irrelevant near matches but may also discard correct paraphrases or answers with few matching words. The example defaults to `0` (disabled); configurations without this setting keep the previous behavior. Compare both rules with `compare_benchmark.py` and evaluate on held-out questions before enabling it for real documents. The rule does not apply to the optional live-file route.
+
+`calibrate_floor.py` runs test questions with the floor turned off and shows, for a grid of `floor` / `lex_floor` values, how many expected-source passages (and optional expected-text markers) survive and how many off-topic questions return a passage. It applies the configured weak-evidence rule. Calibration uses up to 10 candidates and rounded scores, so its grid is an approximation; use the normal evaluator to confirm ranking and final results. It does not simulate live-file routes.
 
 ## 8. Test it
 

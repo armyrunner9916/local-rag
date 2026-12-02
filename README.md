@@ -51,6 +51,8 @@ The list shows included and skipped files. Evaluation prints the first matching 
 
 For a broader set of business-document and near-miss cases, see the [acceptance benchmark](docs/BENCHMARK.md).
 
+To compare the original retrieval rule with the experimental weak-result evidence rule on the same isolated sample index, run `.venv/bin/python -I compare_benchmark.py`. The experiment can reject correct paraphrases; evaluate it on your own documents before relying on it. Existing configurations without `weak_min_evidence` retain the previous behavior.
+
 ## Connect Claude
 
 Run the following from the repository directory to register with Claude Code:

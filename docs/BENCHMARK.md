@@ -2,6 +2,14 @@
 
 This small benchmark exercises the fictional landscaping documents in `examples/sample-docs`. It includes everyday questions, current and old pricing, internal-only information, unrelated questions, and plausible business questions that the sample documents do not answer. It is a starting point for finding failures, not a certification of accuracy, privacy, or performance. No results are claimed without a run.
 
+To compare the original retrieval rule against the experimental weak-evidence rule on the **same** isolated index, start Ollama and run:
+
+```bash
+.venv/bin/python -I compare_benchmark.py
+```
+
+The script reports baseline (`weak_min_evidence=0`) and experimental (`weak_min_evidence=2`) results and saves their logs in separate folders. It does not change your normal config or index. It builds a new sample index once, so it needs the embedding model. Compare both the supporting-passage hits and off-topic leaks. The two runs use the same model, chunks, and documents; they measure the evidence rule rather than different chunk sizes.
+
 ## Run on an isolated index
 
 Install the dependencies and start Ollama with `qwen3-embedding:0.6b`, as described in the README. From the repository root, the following creates a temporary config, database, and log folder; it does not replace your normal index. Keep the terminal open so `BENCH_DIR` is available for the commands below.
@@ -23,6 +31,7 @@ The final command prints each case and a summary, and writes detailed results to
 Record the commit, date, machine/OS, Python and Ollama versions, embedding model and settings, question file version, number of indexed documents and passages, build time, and the summary counts and MRR. Save the detailed results alongside the record. For comparisons, use the same corpus, config, model, and questions; if any change, record that and rebuild the isolated index. Measure query latency separately if it matters. Avoid publishing real questions, file paths, logs, or documents without reviewing them for sensitive information.
 
 - **Hit@1 and hit@3** count questions for which a listed expected file appears at rank 1 or in the first three results; MRR summarizes the rank of the first expected file. These are file-level measures: a matching file may contain the wrong passage or an obsolete answer.
+- **Supporting passage hit@1 and hit@3** require a specified text marker to occur in a result from an expected file. Markers make the test more precise than file-level scores, but do not establish full answer correctness. They are sensitive to extraction and wording.
 - **Off-topic leaks** count questions expected to return no passages that instead return results. The plausible-but-unanswered questions are deliberately difficult: a relevant-looking passage does not necessarily answer the question. Inspect each case and document false positives and false negatives rather than tuning to this tiny set alone.
 - The two old-price questions explicitly request `include_superseded`; the two margin questions explicitly request `include_internal`. Review the per-question result labels in the JSON log. For ordinary questions, verify that no returned result has `status: superseded` or `audience: internal`. For the flagged cases, confirm whether the intended file was found; an opt-in permits a result but does not guarantee one.
 - The date-specific snow-removal question is a near miss: a meeting on that date exists, but it does not decide snow removal. It should not be treated as answered merely because a passage shares the date.

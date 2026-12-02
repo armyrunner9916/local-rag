@@ -188,9 +188,25 @@ _STOP = set(("the a an and or of to in on for with what whats how did do does my
              "they them our we us any all some yesterday today tomorrow week last next right now get got have has had "
              "make made use used tell said say").split())
 
+# Broad context words and dates alone are poor evidence that a weak match answers a question.
+# This is a deliberately conservative, optional heuristic, not a semantic answer verifier.
+_EVIDENCE_GENERIC = set("price prices employee employees team time weekly company companies business current".split())
+
 
 def _tokens(s):
     return [w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", s.lower()) if w not in _STOP and len(w) >= 3]
+
+
+def evidence_terms(query, text):
+    """Distinct specific query terms present in a passage; dates and generic words do not count."""
+    query_words = {w for w in _tokens(query) if w not in _EVIDENCE_GENERIC and not any(c.isdigit() for c in w)}
+    return sorted(query_words & set(_tokens(text)))
+
+
+def passes_floor(score, has_rare_word, floor, lex_floor, *, evidence_count=0, weak_min_evidence=0, strong=0.60):
+    """Apply the similarity floor and optional evidence requirement to weak results."""
+    accepted = score >= floor or (score >= lex_floor and has_rare_word)
+    return accepted and (score >= strong or evidence_count >= weak_min_evidence)
 
 
 _df = {}
@@ -394,7 +410,10 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
 
     def counts(score, h):
         lex = any(re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower()) for w in rare)
-        return score >= hi or (score >= lo and lex)
+        # floor override is for diagnostics/calibration; it must return all candidates.
+        min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0))) if floor is None else 0
+        return passes_floor(score, lex, hi, lo, evidence_count=len(evidence_terms(query, h["text"])),
+                            weak_min_evidence=min_evidence, strong=float(s["strong"]))
 
     scored = [(cosine(qvec, h["vector"]), h) for h in hits]
     kept = [(sc, h) for sc, h in scored if counts(sc, h)]

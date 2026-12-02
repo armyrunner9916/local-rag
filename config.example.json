@@ -29,6 +29,8 @@
     "floor": 0.52,
     "lex_floor": 0.40,
     "strong": 0.60,
+    "_weak_min_evidence": "Experimental: require this many distinct, specific question words in weak passages. 0 disables it; compare 2 against your own evaluation set before enabling. May reject correct paraphrases.",
+    "weak_min_evidence": 0,
     "rare_fraction": 0.05,
     "name_fraction": 0.25,
     "rare_min_chunks": 3,
