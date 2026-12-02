@@ -25,16 +25,22 @@
   },
 
   "search": {
+    "_lexical_normalization": "Experimental English s-ending matching: 'simple_s' may match rain/rains but can conflate unrelated words. 'off' preserves exact matching. Evaluate before enabling.",
+    "lexical_normalization": "off",
     "_floor": "A passage counts if cosine >= floor, or cosine >= lex_floor and it contains a question word that is rare in the collection. Each collection can override floor and lex_floor. Tune with calibrate_floor.py.",
     "floor": 0.52,
     "lex_floor": 0.40,
     "strong": 0.60,
+    "_weak_min_evidence": "Experimental: require this many distinct, specific question words in weak passages. 0 disables it; compare 2 against your own evaluation set before enabling. May reject correct paraphrases.",
+    "weak_min_evidence": 0,
+    "_weak_distinctive_singleton": "Experimental fallback for weak results: allow one long, unique query topic when its score meets the main floor. Use only with weak_min_evidence enabled; not proof of answerability.",
+    "weak_distinctive_singleton": false,
     "rare_fraction": 0.05,
     "name_fraction": 0.25,
     "rare_min_chunks": 3,
     "candidates_min": 15,
     "max_top_k": 20,
-    "not_found_message": "not in these documents"
+    "not_found_message": "No sufficiently relevant passage found in these documents."
   },
 
   "exclude": {
@@ -107,17 +113,15 @@
       "floor": 0.52,
       "lex_floor": 0.40,
       "questions": "examples/sample-questions.json",
+      "live_files": {
+        "_note": "Optional. Files must also be included collection sources and pass exclusion, sensitive-term and label rules. When the pattern matches, search does not fall back to the index.",
+        "question_pattern": "",
+        "files": [],
+        "max_chars": 4000
+      },
       "self_test": {
         "must_allow": ["examples/sample-docs/employee-handbook.md"]
       }
     }
-  },
-
-  "live_files": {
-    "_note": "Optional. When a question matches question_pattern, the answer comes from these files (read live) instead of the index, for facts like current prices that must never come from an old document. Empty by default.",
-    "question_pattern": "",
-    "files": [],
-    "max_chars": 4000,
-    "note": "Answered from the live files, not the document index."
   }
 }

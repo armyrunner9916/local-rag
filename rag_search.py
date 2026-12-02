@@ -5,8 +5,9 @@ config loader and the Ollama helpers). Search reads only the LanceDB folder and,
 optional "live files". It writes one thing: a line in <logs_dir>/search-errors.jsonl when a search fails.
 If Ollama isn't running, it starts `ollama serve` in the background.
 """
-import datetime as dt, json, math, os, re, shutil, subprocess, sys, time, traceback
+import datetime as dt, hashlib, http.client, json, math, os, re, shutil, subprocess, sys, time, traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -60,6 +61,28 @@ def table_name(name, cfg=None):
     return collection_config(name, cfg).get("table", name)
 
 
+def active_table_name(table, cfg=None):
+    """Resolve a logical table to the last completely published build.
+
+    Legacy indexes have no pointer and continue to use the original table name.
+    A malformed pointer is an error: silently using a stale table is unsafe.
+    """
+    path = table_pointer_path(table, cfg)
+    try:
+        pointer = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return table
+    physical = pointer.get("active")
+    if pointer.get("logical") != table or not isinstance(physical, str) or not physical.startswith(table + "__build_"):
+        raise ValueError(f"invalid active table pointer: {path}")
+    return physical
+
+
+def table_pointer_path(table, cfg=None):
+    key = hashlib.sha256(table.encode("utf-8")).hexdigest()
+    return db_dir(cfg) / (".local-rag-active-" + key + ".json")
+
+
 def db_dir(cfg=None):
     return resolve_path((cfg or load_config()).get("db_dir", "lancedb"))
 
@@ -70,7 +93,8 @@ def logs_dir(cfg=None):
 
 def search_settings(cfg=None):
     s = {"strong": 0.60, "floor": 0.52, "lex_floor": 0.40, "rare_fraction": 0.05, "name_fraction": 0.25,
-         "rare_min_chunks": 3, "candidates_min": 15, "max_top_k": 20, "not_found_message": "not in these documents"}
+         "rare_min_chunks": 3, "candidates_min": 15, "max_top_k": 20,
+         "not_found_message": "No sufficiently relevant passage found in these documents."}
     s.update((cfg or load_config()).get("search", {}))
     return s
 
@@ -102,8 +126,25 @@ def _ollama(cfg=None):
 
 
 def ollama_up(timeout=1.5):
+    url = _ollama()['url']
+    parsed = urlsplit(url)
+    if (parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost', '::1')
+            and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment):
+        # Direct loopback HTTP does not need a TLS certificate store or proxy discovery.
+        connection = None
+        try:
+            connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
+            connection.request('GET', parsed.path.rstrip('/') + '/api/version')
+            response = connection.getresponse()
+            response.read()
+            return response.status == 200
+        except (OSError, http.client.HTTPException, ValueError):
+            return False
+        finally:
+            if connection:
+                connection.close()
     try:
-        return httpx.get(f"{_ollama()['url']}/api/version", timeout=timeout).status_code == 200
+        return httpx.get(f"{url}/api/version", timeout=timeout).status_code == 200
     except httpx.HTTPError:
         return False
 
@@ -165,29 +206,95 @@ _STOP = set(("the a an and or of to in on for with what whats how did do does my
              "they them our we us any all some yesterday today tomorrow week last next right now get got have has had "
              "make made use used tell said say").split())
 
+# Broad context words and dates alone are poor evidence that a weak match answers a question.
+# This is a deliberately conservative, optional heuristic, not a semantic answer verifier.
+_EVIDENCE_GENERIC = set("price prices employee employees team time weekly company companies business current".split())
+# These indicate a question's requested answer, rather than a topic. Kept deliberately small.
+_SINGLETON_INTENT = {"deadline", "due"}
 
-def _tokens(s):
-    return [w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", s.lower()) if w not in _STOP and len(w) >= 3]
+
+def _tokens(s, normalize=False):
+    words = [w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", s.lower()) if w not in _STOP and len(w) >= 3]
+    if not normalize:
+        return words
+    # Narrow English s-ending experiment; deliberately does not claim full stemming or handle irregular forms.
+    return [w[:-1] if len(w) >= 5 and w.isalpha() and w.endswith('s')
+            and not w.endswith(('ss', 'us', 'is')) else w for w in words]
+
+
+def lexical_normalization(collection):
+    cfg = load_config()
+    setting = collection_config(collection, cfg).get('lexical_normalization', search_settings(cfg).get('lexical_normalization', 'off'))
+    if setting not in ('off', 'simple_s'):
+        raise ValueError(f'unknown lexical_normalization: {setting!r}')
+    return setting == 'simple_s'
+
+
+def evidence_terms(query, text, normalize=False):
+    """Distinct specific query terms present in a passage; dates and generic words do not count."""
+    query_words = {w for w in _tokens(query, normalize) if w not in _EVIDENCE_GENERIC and not any(c.isdigit() for c in w)}
+    return sorted(query_words & set(_tokens(text, normalize)))
+
+
+def distinctive_singleton(collection, query, text):
+    """Conservative single-topic fallback; a unique word is evidence, not proof of an answer."""
+    normalize = lexical_normalization(collection)
+    terms = {w for w in _tokens(query, normalize) if w not in _EVIDENCE_GENERIC and w not in _SINGLETON_INTENT
+             and not any(c.isdigit() for c in w)}
+    if len(terms) != 1:
+        return False
+    term = next(iter(terms))
+    if len(term) < 7 or not term.isalpha() or term not in set(_tokens(text, normalize)):
+        return False
+    # Populate the document-frequency cache, then require presence in exactly one indexed passage.
+    rare_terms(collection, query)
+    counts, _ = _df[_df_key(collection, normalize)]
+    return counts[term] == 1
+
+
+def passes_floor(score, has_rare_word, floor, lex_floor, *, evidence_count=0, weak_min_evidence=0, strong=0.60,
+                 distinctive=False, all_min_evidence=0):
+    """Apply the similarity floor and optional evidence requirement to weak results."""
+    accepted = score >= floor or (score >= lex_floor and has_rare_word)
+    if not accepted:
+        return False
+    if score >= strong:
+        return evidence_count >= all_min_evidence
+    return evidence_count >= max(weak_min_evidence, all_min_evidence) or (distinctive and score >= floor and all_min_evidence == 0)
 
 
 _df = {}
+
+
+def _df_key(collection, normalize):
+    key = (collection, active_table_name(table_name(collection)))
+    return key + ('simple_s',) if normalize else key
+
+
+def matched_rare_terms(text, rare, normalize=False):
+    if normalize:
+        return sorted(set(rare) & set(_tokens(text, True)))
+    return [w for w in rare if re.search(r'\b' + re.escape(w) + r'\b', text.lower())]
 
 
 def rare_terms(collection, q):
     """Question words that are rare in the collection (document frequency, cached). Capitalized names typed in
     the question count too, as long as they appear in at most `name_fraction` of the chunks."""
     s = search_settings()
-    if collection not in _df:
+    normalize = lexical_normalization(collection)
+    cache_key = _df_key(collection, normalize)
+    if cache_key not in _df:
         import collections as C
         texts = _table(collection).to_arrow().column("text").to_pylist()   # read-only
         cnt = C.Counter()
         for t in texts:
-            cnt.update(set(_tokens(t)))
-        _df[collection] = (cnt, len(texts))
-    cnt, n = _df[collection]
+            cnt.update(set(_tokens(t, normalize)))
+        _df[cache_key] = (cnt, len(texts))
+    cnt, n = _df[cache_key]
     lo = int(s["rare_min_chunks"])
-    rare = {w for w in set(_tokens(q)) if 0 < cnt[w] <= max(lo, int(float(s["rare_fraction"]) * n))}
+    rare = {w for w in set(_tokens(q, normalize)) if 0 < cnt[w] <= max(lo, int(float(s["rare_fraction"]) * n))}
     names = {w.lower() for w in re.findall(r"(?<![.?!]\s)(?<!^)\b[A-Z][a-zA-Z\-]{2,}", q.strip())}
+    names = {x for name in names for x in _tokens(name, normalize)}
     rare |= {w for w in names if w not in _STOP and 0 < cnt[w] <= max(lo, int(float(s["name_fraction"]) * n))}
     return sorted(rare)
 
@@ -212,27 +319,83 @@ def query_date(q):
 
 
 # ---- Optional live-file route ----------------------------------------------
-def _live_route(query):
-    """If the config has a live_files entry whose pattern matches the question, answer from those files instead of
-    the index (for facts like current prices that must never come from an old document). Empty by default."""
-    lf = load_config().get("live_files") or {}
+def _live_route(query, collection, include_internal=False, include_superseded=False):
+    """Read a collection's explicitly configured live files under the normal ingestion policy.
+
+    Live files must also be included collection sources. This route never falls back to the index when
+    its pattern matches: a blocked, empty, or unreadable source must not yield a potentially stale answer.
+    """
+    import ingest
+
+    cfg = load_config()
+    ccfg = collection_config(collection, cfg)
+    legacy = cfg.get("live_files") or {}
+    if legacy.get("question_pattern") and legacy.get("files"):
+        raise ValueError("global live_files is no longer supported; move it into the intended collection")
+    lf = ccfg.get("live_files") or {}
     pat, files = lf.get("question_pattern") or "", lf.get("files") or []
     if not pat or not files or not re.search(pat, query, re.I):
         return None
+
+    guard = ingest.Guard(cfg, ccfg)
+    mode = ccfg.get("sensitive_mode", "drop_sentence")
+    if mode not in ("drop_sentence", "skip_file", "off"):
+        raise ValueError(f"invalid sensitive_mode: {mode!r}")
+    rx = ingest.sensitive_regex(cfg.get("sensitive_terms", []) + ccfg.get("sensitive_terms", []))
     limit = int(lf.get("max_chars", 4000))
+    if limit <= 0:
+        raise ValueError("live_files max_chars must be positive")
     out = []
     for f in files:
         p = resolve_path(f)
+        resolved = p.resolve()
+        rel = None
+        # A live file must be a supported, included source for this collection and cannot escape a
+        # configured folder through a symlink. Evaluate exclusions against both the requested and real path.
+        for source in ccfg.get("sources", []):
+            root = resolve_path(source["path"])
+            exts = {e.lower() for e in source.get("extensions", sorted(ingest.SUPPORTED))}
+            if p.suffix.lower() not in exts or p.suffix.lower() not in ingest.SUPPORTED:
+                continue
+            if source.get("type", "folder") == "file":
+                if p.absolute() == root.absolute() and resolved == root.resolve():
+                    rel = p.name
+                    break
+            else:
+                try:
+                    relative = p.absolute().relative_to(root.absolute())
+                    resolved.relative_to(root.resolve())
+                except ValueError:
+                    continue
+                if len(relative.parts) == 1 or source.get("recursive", False):
+                    if not p.name.startswith("."):
+                        rel = str(relative)
+                        break
+        why = guard.refuse_reason(p)
+        if rel is None or why:
+            raise ValueError(f"live file is not an allowed source for collection {collection!r}: {p}")
+        status, audience, kind = ingest.labels(p, rel, ccfg)
+        if (status == "superseded" and not include_superseded) or (audience == "internal" and not include_internal):
+            continue
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")[:limit]
-            date = dt.date.fromtimestamp(p.stat().st_mtime).isoformat()
-            status = "live"
-        except OSError as e:
-            log_error("live_files", e, query=str(p))
-            text, date, status = f"Could not read {p.name} ({type(e).__name__}). Don't answer this from memory.", "", "unreadable"
-        out.append({"file": p.name, "source_path": str(p), "date": date, "page": 0, "score": None, "match": None,
-                    "status": status, "audience": "general", "doc_kind": "live file", "text": text})
-    return {"route": "live_files", "note": lf.get("note") or "Answered from the live files, not the document index.",
+            pages = ingest.extract(p)
+            if mode == "skip_file" and rx and rx.search("\n".join(text for _, text in pages)):
+                continue
+            date, date_source = ingest.doc_date(p, ccfg.get("date_overrides", {}))
+            for page, text in pages:
+                if mode == "drop_sentence":
+                    text, _ = ingest.drop_sensitive(text, rx)
+                text = text[:limit].strip()
+                if text:
+                    out.append({"file": rel, "source_path": ingest._display(p), "date": date,
+                                "date_source": date_source, "page": page or 0, "score": None, "match": None,
+                                "status": status, "audience": audience, "doc_kind": kind, "text": text})
+        except (OSError, ValueError) as e:
+            log_error("live_files", e, query=str(p), collection=collection)
+            raise RuntimeError(f"could not read live file {p.name}; no live results returned") from e
+    if not out:
+        return {"route": "not_found", "note": "No eligible content found in the configured live files.", "results": []}
+    return {"route": "live_files", "note": lf.get("note") or "Retrieved from the live files, not the document index.",
             "results": out}
 
 
@@ -245,7 +408,7 @@ def _table(collection):
     import lancedb
     if _db is None:
         _db = lancedb.connect(str(db_dir()))
-    return _db.open_table(table_name(collection))
+    return _db.open_table(active_table_name(table_name(collection)))
 
 
 def _where(include_internal, include_superseded, extra=()):
@@ -289,7 +452,7 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
     base = {"query": query, "collection": collection, "include_internal": bool(include_internal),
             "include_superseded": bool(include_superseded)}
 
-    live = _live_route(query)
+    live = _live_route(query, collection, include_internal, include_superseded)
     if live:
         return {**base, **live, "results": live["results"][:top_k]}
 
@@ -311,12 +474,19 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
     else:
         hi = lo = float(floor)
     rare = rare_terms(collection, query)
+    normalize = lexical_normalization(collection)
 
     def counts(score, h):
-        if day and h.get("date") == day:
-            return True
-        lex = any(re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower()) for w in rare)
-        return score >= hi or (score >= lo and lex)
+        lex = bool(matched_rare_terms(h["text"], rare, normalize))
+        # floor override is for diagnostics/calibration; it must return all candidates.
+        min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0))) if floor is None else 0
+        all_evidence = int(ccfg.get("all_min_evidence", s.get("all_min_evidence", 0))) if floor is None else 0
+        singleton = bool(ccfg.get("weak_distinctive_singleton", s.get("weak_distinctive_singleton", False)))
+        distinct = (singleton and min_evidence > 0 and score >= hi and score < float(s["strong"])
+                    and distinctive_singleton(collection, query, h["text"]))
+        return passes_floor(score, lex, hi, lo, evidence_count=len(evidence_terms(query, h["text"], normalize)),
+                            weak_min_evidence=min_evidence, strong=float(s["strong"]), distinctive=distinct,
+                            all_min_evidence=all_evidence)
 
     scored = [(cosine(qvec, h["vector"]), h) for h in hits]
     kept = [(sc, h) for sc, h in scored if counts(sc, h)]
@@ -326,7 +496,8 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
                 "results": []}
     strong = float(s["strong"])
     best = max(sc for sc, _ in kept)
-    results = [{"file": h["file_name"], "source_path": h["source_path"], "date": h["date"], "page": int(h["page"]),
+    results = [{"file": h["file_name"], "source_path": h["source_path"], "date": h["date"],
+                "date_source": h.get("date_source"), "page": int(h["page"]),
                 "score": round(sc, 3), "match": "strong" if sc >= strong else "weak", "status": h["status"],
                 "audience": h["audience"], "doc_kind": h["doc_kind"], "text": h["text"]}
                for sc, h in kept[:top_k]]

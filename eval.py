@@ -38,15 +38,31 @@ def rank_of(files, expected):
     return next((i + 1 for i, f in enumerate(files) if is_expected(f, expected)), None)
 
 
+def passage_rank(results, expected, expected_text):
+    """Find a source passage containing a case-insensitive, whitespace-normalized marker."""
+    marker = " ".join(expected_text.casefold().split())
+    if not marker:
+        raise ValueError("expected_text must not be empty")
+    return next((i + 1 for i, result in enumerate(results)
+                 if is_expected(result["file"], expected)
+                 and marker in " ".join(result.get("text", "").casefold().split())), None)
+
+
 def evaluate(collection, questions, off_topic, top_k=5):
-    rows, h1, h3, rr = [], 0, 0, 0.0
+    rows, h1, h3, rr, passage_total, passage_hit1, passage_hit3 = [], 0, 0, 0.0, 0, 0, 0
     for i, item in enumerate(questions, 1):
         res = R.search_docs(item["q"], collection=collection, top_k=top_k, **item.get("flags", {}))
         files = [x["file"] for x in res["results"]]
         k = rank_of(files, item["expected"])
+        pk = None
+        if "expected_text" in item:
+            pk = passage_rank(res["results"], item["expected"], item["expected_text"])
+            passage_total += 1
+            passage_hit1 += pk == 1
+            passage_hit3 += bool(pk and pk <= 3)
         h1 += k == 1; h3 += bool(k and k <= 3); rr += 1 / k if k else 0
         rows.append({"n": i, "q": item["q"], "expected": item["expected"], "flags": item.get("flags", {}),
-                     "route": res["route"], "match": res.get("match"), "rank": k,
+                     "route": res["route"], "match": res.get("match"), "rank": k, "passage_rank": pk,
                      "results": [{c: x.get(c) for c in ("file", "date", "page", "score", "match", "status", "audience")}
                                  for x in res["results"]]})
     leaks, off_rows = [], []
@@ -54,10 +70,12 @@ def evaluate(collection, questions, off_topic, top_k=5):
         res = R.search_docs(q, collection=collection, top_k=top_k)
         top = [x["file"] for x in res["results"]][:2]
         off_rows.append({"q": q, "route": res["route"], "best_score": res.get("best_score"), "top": top})
-        if res["route"] == "documents":
-            leaks.append({"q": q, "match": res.get("match"), "top": top})
+        # Every route other than explicit abstention fails this check, including live files.
+        if res["route"] != "not_found":
+            leaks.append({"q": q, "route": res["route"], "match": res.get("match"), "top": top})
     n = len(questions)
     summary = {"collection": collection, "questions": n, "hit1": h1, "hit3": h3, "mrr": round(rr / n, 3) if n else None,
+               "passage_questions": passage_total, "passage_hit1": passage_hit1, "passage_hit3": passage_hit3,
                "off_topic": len(off_topic), "off_topic_leaked": len(leaks), "leaks": leaks}
     return summary, rows, off_rows
 
@@ -79,11 +97,16 @@ def main():
         got = (f"{first['file']} (p{first['page']}, {first['score']}, {first['match']})" if first
                else R.search_settings()["not_found_message"])
         print(f"{verdict} Q{r['n']:<2} rank={r['rank']}  first: {got}  | {r['q']}")
+        if questions[r["n"] - 1].get("expected_text"):
+            print(f"      supporting passage rank={r['passage_rank']}")
     for o in off_rows:
         res = "not in these documents" if o["route"] == "not_found" else f"LEAKED -> {o['top']}"
         print(f"off-topic: {res}  | {o['q']}")
     print(f"hit@1 {summary['hit1']}/{summary['questions']}  hit@3 {summary['hit3']}/{summary['questions']}  "
           f"MRR {summary['mrr']}  off-topic leaked {summary['off_topic_leaked']}/{summary['off_topic']}")
+    if summary["passage_questions"]:
+        print(f"supporting passage hit@1 {summary['passage_hit1']}/{summary['passage_questions']}  "
+              f"hit@3 {summary['passage_hit3']}/{summary['passage_questions']}")
     d = R.logs_dir()
     d.mkdir(parents=True, exist_ok=True)
     (d / f"eval_{a.collection}.json").write_text(json.dumps({"summary": summary, "rows": rows, "off_topic": off_rows},

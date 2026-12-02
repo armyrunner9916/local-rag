@@ -1,7 +1,7 @@
 """Rebuild every collection in the config, rerun the test questions, and compare the scores with a saved baseline.
 
-Each collection is built by ingest.py, which builds into a temporary table and swaps it in only if the whole build
-worked, so a failed build leaves the previous table in place. Safe to run by hand or from launchd / cron:
+Each collection is built by ingest.py, which validates a separate table before publishing it. A failed build before
+publication leaves the previous table in place. Run by hand or from launchd / cron:
 
   .venv/bin/python -I refresh.py                  all collections
   .venv/bin/python -I refresh.py --only sample    one collection
@@ -32,7 +32,7 @@ def last_line(s):
 def table_rows(collection):
     try:
         import lancedb
-        return lancedb.connect(str(R.db_dir())).open_table(R.table_name(collection)).count_rows()
+        return lancedb.connect(str(R.db_dir())).open_table(R.active_table_name(R.table_name(collection))).count_rows()
     except Exception:
         return None
 
@@ -64,7 +64,7 @@ def main():
         info = {"rebuilt": rc == 0, "rows_before": before, "rows_after": table_rows(col)}
         if rc != 0:
             info["error"] = last_line(se) or last_line(so)
-            out["problems"].append(f"{col}: rebuild failed, previous table kept ({info['rows_after']} rows): {info['error']}")
+            out["problems"].append(f"{col}: rebuild command failed (active table has {info['rows_after']} rows): {info['error']}")
         else:
             try:
                 b = json.loads((logs / f"{col}_build.json").read_text())

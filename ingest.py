@@ -3,7 +3,7 @@
 Reads source files only (never changes them). Writes only the LanceDB folder and the logs folder named in the config.
 Steps: exclude-guard self-test (the build stops if it fails) -> pick allowed files -> read text (PDFs page by page)
 -> drop sensitive sentences -> ~400-token passages with 60-token overlap -> labels (file, date, page, status,
-audience) -> embed with Ollama -> write into a temporary table -> swap it in only if everything worked.
+audience) -> embed with Ollama -> validate a new table -> publish it with an atomic pointer update.
 
 Usage:
   .venv/bin/python -I ingest.py --collection sample            build it
@@ -11,7 +11,8 @@ Usage:
   .venv/bin/python -I ingest.py --collection sample --selftest run only the exclude-guard self-test
   --config PATH   default config.json, or config.example.json if config.json doesn't exist
 """
-import argparse, datetime as dt, hashlib, json, os, re, sys, time
+import argparse, datetime as dt, hashlib, json, os, re, sys, tempfile, threading, time, uuid
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I leaves the script folder off sys.path
@@ -275,40 +276,72 @@ def build_rows(name, ccfg, files, chunker, skipped, cfg):
     return rows, removed
 
 
-# ---- Build (temp table, swap only on success) --------------------------------
-def write_table(table, rows, vecs):
-    import lancedb
-    from lancedb.index import FTS
-    db = lancedb.connect(str(R.db_dir()))
-    tmp = f"{table}__building"
+# ---- Build (publish a validated table only on success) -----------------------
+@contextmanager
+def build_phase(name, timings, heartbeat_seconds=15):
+    """Report progress during a potentially slow build phase without interrupting it."""
+    start = time.monotonic()
+    stop = threading.Event()
+    print(f"  {name}: started", flush=True)
+
+    def heartbeat():
+        while not stop.wait(heartbeat_seconds):
+            print(f"  {name}: still running ({time.monotonic() - start:.0f}s)", flush=True)
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
     try:
-        t = db.create_table(tmp, data=[dict(r, vector=v) for r, v in zip(rows, vecs)], mode="overwrite")
-        t.create_index("text", config=FTS(), replace=True)
-        if t.count_rows() != len(rows):
-            raise RuntimeError(f"temp table has {t.count_rows()} rows, expected {len(rows)}")
-        t.search(query_type="hybrid").vector(vecs[0]).text("test").limit(1).to_list()   # proves both indexes work
-    except Exception:
-        if tmp in db.list_tables().tables:
-            db.drop_table(tmp)                     # the live table was never touched
+        yield
+    except BaseException:
+        print(f"  {name}: failed after {time.monotonic() - start:.2f}s", flush=True)
         raise
-    # Everything worked: write the new rows over the live table as a new LanceDB version (the previous version stays
-    # on disk and can be restored with table.restore(<version>) until old versions are cleaned up), rebuild its
-    # keyword index, then remove the temp table. If the live table's schema can't take the new rows (say, a
-    # different embedding size), it is replaced instead.
-    data = t.to_arrow()
-    if table in db.list_tables().tables:
-        final = db.open_table(table)
-        try:
-            final.add(data, mode="overwrite")
-        except Exception:
-            final = db.create_table(table, data=data, mode="overwrite")
-    else:
-        final = db.create_table(table, data=data)
-    final.create_index("text", config=FTS(), replace=True)
-    if final.count_rows() != len(rows):
-        raise RuntimeError(f"swapped table has {final.count_rows()} rows, expected {len(rows)}")
-    db.drop_table(tmp)
-    return final.count_rows()
+    finally:
+        stop.set()
+        thread.join()
+        timings[name] = round(time.monotonic() - start, 2)
+    print(f"  {name}: complete in {timings[name]:.2f}s", flush=True)
+
+
+def write_table(table, rows, vecs, timings=None):
+    def stage(label):
+        return build_phase(label, timings) if timings is not None else nullcontext()
+    with stage("load LanceDB"):
+        import lancedb
+        from lancedb.index import FTS
+    with stage("connect to database"):
+        db = lancedb.connect(str(R.db_dir()))
+    # Never mutate a table that a search might be using. A unique table is built,
+    # indexed, and checked before a single atomic pointer replacement publishes it.
+    staged = f"{table}__build_{uuid.uuid4().hex}"
+    with stage("create staged table"):
+        t = db.create_table(staged, data=[dict(r, vector=v) for r, v in zip(rows, vecs)])
+    with stage("create keyword index"):
+        t.create_index("text", config=FTS(), replace=True)
+    with stage("validate staged index"):
+        if t.count_rows() != len(rows):
+            raise RuntimeError(f"staged table has {t.count_rows()} rows, expected {len(rows)}")
+        t.search(query_type="hybrid").vector(vecs[0]).text("test").limit(1).to_list()
+    pointer = R.table_pointer_path(table)
+    # Temp file and pointer share a directory/filesystem, so os.replace is atomic.
+    # Retain old and failed staged tables: readers may still hold them, and removing
+    # one after an ambiguous publish failure could delete the newly active table.
+    tmp_path = None
+    try:
+        with stage("publish index"):
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=pointer.parent,
+                                             prefix=".local-rag-pointer-", delete=False) as f:
+                tmp_path = f.name
+                json.dump({"logical": table, "active": staged}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, pointer)
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    return len(rows)
 
 
 def main():
@@ -337,21 +370,30 @@ def main():
             st, au, kind = labels(p, rel, ccfg)
             print(f"  IN   {rel}  (status={st}, audience={au}, kind={kind}, date={doc_date(p, ccfg.get('date_overrides', {}))[0]})")
         return
+    if any(reason in ("source folder not found", "not found") or reason.startswith("unreadable:")
+           for _, reason in skipped):
+        sys.exit("source missing or unreadable; nothing built, previous table kept; see SKIP messages above")
     if not rows:
         sys.exit("no passages to index; nothing built, previous table kept")
     table = R.table_name(a.collection, cfg)
-    t0 = time.time()
+    t0 = time.monotonic()
+    timings = {}
     try:
-        R.ensure_ollama()
-        vecs = embed_rows(rows)
-        n = write_table(table, rows, vecs)
+        with build_phase("check Ollama", timings):
+            R.ensure_ollama()
+        with build_phase("embed passages", timings):
+            vecs = embed_rows(rows)
+        with build_phase("write and publish index", timings):
+            n = write_table(table, rows, vecs, timings)
     except Exception as e:
         msg = " ".join(str(e).split("\n")[0].split())[:300]
         sys.exit(f"build failed ({type(e).__name__}: {msg}); previous table kept")
     stats = {"built_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "collection": a.collection,
              "table": table, "model": cfg.get("ollama", {}).get("embed_model"), "files": [r for _, r in files],
              "skipped": skipped, "chunks": n, "tokens": sum(r["tokens"] for r in rows),
-             "sensitive_sentences_removed": removed, "embed_seconds": round(time.time() - t0, 1),
+             # embed_seconds is retained for existing consumers; historically it included all build phases.
+             "sensitive_sentences_removed": removed, "embed_seconds": round(time.monotonic() - t0, 1),
+             "phase_seconds": timings,
              "status_counts": {s: sum(1 for r in rows if r["status"] == s) for s in sorted({r["status"] for r in rows})},
              "audience_counts": {s: sum(1 for r in rows if r["audience"] == s) for s in sorted({r["audience"] for r in rows})}}
     d = R.logs_dir(cfg)

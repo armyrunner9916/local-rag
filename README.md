@@ -1,126 +1,112 @@
 # local-rag
 
-A **private, local document search** for Claude or any MCP client. Ask a plain question and get back the passages that answer it, each with its file, date, page and a relevance score. If nothing fits, it says "not in these documents" instead of guessing.
+Search your local documents from Claude or another MCP client. local-rag returns matching passages with their source and a similarity score; the client uses them to draft an answer. A relevance floor can reject weak matches, but neither a match nor a rejection proves that an answer is correct or absent.
 
-**Indexing, embeddings, and search run on your Mac.** Ollama creates embeddings locally, LanceDB stores the index on disk, and one read-only MCP tool returns matching passages. If you use a hosted model to draft answers, your MCP client may send the question and retrieved excerpts to the model provider.
+Document extraction, embeddings and search run locally with the default configuration. If you use a hosted model to draft answers, your client may send it the question and retrieved passages. See [Security and data handling](docs/SECURITY.md) before indexing sensitive documents.
 
-## Why local?
+## What it does
 
-The search tool builds and queries the index on your own machine without uploading the source files. The client handles answer generation separately. Use the included sample documents to try it, and check your client's data handling before connecting sensitive documents.
-
-- **Read-only.** The search tool can't write, delete, or read anything outside the index.
-- **Cites everything.** Every passage comes back with its file, date, page and score.
-- **Says when it doesn't know.** A relevance floor turns weak matches into "not in these documents."
-- **Keeps things out on purpose.** An exclude guard refuses `.env` files, keys, credentials, spreadsheets and any folder you rule out. It tests itself before every build, and if the test fails, nothing is built.
-- **Hides old and internal docs.** Files labeled `superseded` or `internal` stay out of results unless you ask for them.
-
-## How it works
-
-```
-your documents (read-only, never changed)
-   |  pick allowed files, pull out text, drop sensitive sentences
-   v
-passages (~400 tokens, 60 overlap) + labels (file, date, page, status, audience)
-   |  Ollama turns each passage into a vector
-   v
-LanceDB folder (one table per collection, plus a keyword index)
-   |
-question --> hybrid search (meaning + exact words) --> relevance floor
-   |                                     nothing passes? "not in these documents"
-   v
-passages with file, date, page, score --> MCP client --> model drafts a cited answer
-                                          (a hosted model may receive these excerpts)
-```
-
-## Stack
-
-| Part | Used | Job |
-| --- | --- | --- |
-| Embeddings | Ollama + `qwen3-embedding:0.6b` | Turns text into vectors on your machine |
-| Vector database | LanceDB | A folder on disk. No server. Backup is a copy. |
-| Python | uv + Python 3.12 | A sealed-off environment for this project |
-| File readers | PyMuPDF, python-docx, BeautifulSoup | PDF (page by page), Word, HTML. Markdown and text read as-is. |
-| Search tool | Python `mcp` package | One read-only tool for Claude |
+- Searches PDFs, Word documents, Markdown, text and HTML using local Ollama embeddings and LanceDB hybrid search.
+- Includes a source file, date, page when available, and similarity score with each indexed passage. Dates may come from the file's modification time rather than its contents; page `0` means no page is available.
+- Excludes common credential paths and spreadsheets and lets you configure additional exclusions. A self-test checks example paths before a build; it is not a guarantee that every sensitive file or sentence will be detected.
+- Hides passages labeled `internal` or `superseded` by default. These labels are search filters, **not access control**: a client can request them and the passages remain in the local index.
+- Includes sample documents, source-ranking evaluation and relevance-floor calibration.
 
 ## Requirements
 
-- macOS. Built and tested on an Apple Silicon Mac mini. It should run anywhere Ollama and Python 3.12 do, but only macOS is tested.
-- Homebrew
-- About 1 GB free for the embedding model, plus room for your index
-- An MCP client, like Claude Code or Claude Desktop
+- macOS with Homebrew; developed and tested on an Apple Silicon Mac mini. Other platforms are not yet verified.
+- An MCP client, such as Claude Code or Claude Desktop.
+- About 1 GB for the default embedding model, plus space for Python dependencies, indexes and logs.
+- Network access for the initial dependency and model downloads. Check your client and model provider's data-handling settings separately.
 
-## Install
+## Install and try the sample
+
+Clone the repository and install the tools:
 
 ```bash
 git clone https://github.com/armyrunner9916/local-rag.git
 cd local-rag
-
 brew install ollama uv
-ollama serve      # leave running in its own terminal
-ollama pull qwen3-embedding:0.6b
+```
 
+Start Ollama in a separate terminal with `ollama serve` and leave it running. If Ollama is already running, keep using the existing service instead. Return to the repository terminal and run:
+
+```bash
+ollama pull qwen3-embedding:0.6b
 uv venv --python 3.12
 uv pip install -r requirements.txt
-
 cp config.example.json config.json
 ```
 
-## Try it on the sample documents
-
-`examples/sample-docs/` holds a few made-up company documents, and `examples/sample-questions.json` holds test questions for them.
+Check that the service and model are available (`ollama list` should show `qwen3-embedding:0.6b`), then inspect and build the included fictional documents:
 
 ```bash
+.venv/bin/python -I ingest.py --collection sample --selftest
+.venv/bin/python -I ingest.py --collection sample --list
 .venv/bin/python -I ingest.py --collection sample
 .venv/bin/python -I eval.py --collection sample
 ```
 
-You'll see which file came back first for each question, plus hit@1, hit@3 and MRR scores. Off-topic questions should come back "not in these documents."
+The list shows included and skipped files. Evaluation prints the first matching file for each sample question, hit@1, hit@3, MRR and off-topic results. Review the results: file-level scores do not establish that a passage answers the question. A successful build is required before an MCP client can search the sample.
 
-## Use your own documents
+For a broader set of business-document and near-miss cases, see the [acceptance benchmark](docs/BENCHMARK.md).
 
-1. **Decide what's in and what's out first.** Write it down. It matters more than any setting.
-2. Edit `config.json`: add a collection, point it at your folders, and list what to exclude.
-3. Build it: `.venv/bin/python -I ingest.py --collection <name>`
-4. Write 15 to 20 real questions with known answers, plus a few off-topic ones, and run `eval.py`.
-5. Fix what the tests catch. Label old files `superseded`, private ones `internal`, and tune the relevance floor if you need to.
+To compare the original retrieval rule with the experimental weak-result evidence rule on the same isolated sample index, run `.venv/bin/python -I compare_benchmark.py`. The experiment can reject correct paraphrases; evaluate it on your own documents before relying on it. Existing configurations without `weak_min_evidence` retain the previous behavior.
 
-`config.json` is gitignored, so your paths and lists never get committed.
+## Connect Claude
 
-## Connect it to Claude
-
-Claude Code:
+Run the following from the repository directory to register with Claude Code:
 
 ```bash
 claude mcp add --scope user local-rag -- \
   "$(pwd)/.venv/bin/python" -I "$(pwd)/mcp/server.py"
 ```
 
-Claude Desktop: add the same command and arguments to `claude_desktop_config.json` under `mcpServers`.
+For Claude Desktop on macOS, add the entry below to `~/Library/Application Support/Claude/claude_desktop_config.json`. Replace `/absolute/path/to/local-rag` with the actual checkout path in **both** locations. Keep any existing servers inside the same `mcpServers` object; do not overwrite them. Restart Claude Desktop completely after saving.
 
-The tool:
-
+```json
+{
+  "mcpServers": {
+    "local-rag": {
+      "command": "/absolute/path/to/local-rag/.venv/bin/python",
+      "args": ["-I", "/absolute/path/to/local-rag/mcp/server.py"]
+    }
+  }
+}
 ```
-search_docs(query, collection="sample", top_k=5,
-            include_internal=false, include_superseded=false)
+
+Try asking: “Search the sample documents: when are timesheets due?” Check that the response cites `employee-handbook.md` and compare it with the source. The server exposes `search_docs(query, collection="sample", top_k=5, include_internal=false, include_superseded=false)`. Other MCP clients using local stdio may work, but their setup has not been verified here.
+
+## Use your own documents
+
+Decide which files can be indexed first. In `config.json`, copy the `sample` collection, give it a new name and table name, and replace `sources` with your directories or files. Relative config paths resolve against the repository directory; `~` is expanded. Set exclusions, labels, date overrides and a `questions` path for your collection. See [config.example.json](config.example.json) and [How it works](docs/HOW-IT-WORKS.md) for the available settings.
+
+Before building, run these commands, substituting the collection name:
+
+```bash
+.venv/bin/python -I ingest.py --collection mydocs --selftest
+.venv/bin/python -I ingest.py --collection mydocs --list
+.venv/bin/python -I ingest.py --collection mydocs
+.venv/bin/python -I eval.py --collection mydocs
+.venv/bin/python -I calibrate_floor.py --collection mydocs
 ```
 
-It returns passages with file, date, page and score, and a match of `strong` or `weak`. If Ollama isn't running, the server starts it.
+Create the questions file using [examples/sample-questions.json](examples/sample-questions.json) as a template: list answerable questions and expected source filenames, plus off-topic questions. Review actual passages and tune the floors for your material; the sample thresholds are not guarantees. `config.json` is gitignored, but that is not a substitute for protecting the files, index or logs.
 
-## Keep it fresh
+After documents change, run `.venv/bin/python -I refresh.py --only mydocs` or rebuild the collection. `refresh.py` compares evaluations to a saved baseline and exits nonzero on reported problems; it does not automatically schedule itself. Rebuild after changing embedding model or document/query templates: old and new embeddings may be incompatible even if their dimensions match.
 
-`refresh.py` rebuilds every collection, reruns the tests and compares the scores with a saved baseline. If a build fails, the last good table stays in place. Run it by hand, or schedule it with launchd or cron.
+If a configured source is missing or a document cannot be read, a build stops before publishing and retains the previous index. Check the `SKIP` messages, restore the source or fix the file, and rebuild. Files intentionally excluded by policy do not stop a build.
 
-## What it doesn't do yet
+## Troubleshooting
 
-- No OCR, so scanned PDFs come in empty.
-- Spreadsheets are refused on purpose.
-- Every build is a full rebuild. Fine for a few thousand passages, slow for tens of thousands.
-- One user, one machine.
+- **Ollama or model unavailable:** check `ollama list`, start `ollama serve` if needed, and pull the configured model. The server may attempt to start Ollama, but does not download the model.
+- **No results:** confirm the collection was built, check the `--list` output and source paths, then inspect the evaluation and relevance-floor settings. An empty result does not prove an answer is absent.
+- **A PDF produces no passages:** scanned PDFs require OCR, which is not included. Extract searchable text before indexing and review the result.
+- **Client does not show the tool:** check the JSON syntax and both absolute paths, restart the client, and inspect its MCP logs. Confirm the server starts with `.venv/bin/python -I mcp/server.py --help` from the checkout.
+- **Missing or stale information:** review skipped files and build logs, then rebuild. Changes to source documents do not update the index automatically. A copied file's modification date can differ from the document's effective date; use an explicit date override where needed.
 
-## More from Armyrunner Studios
+## Limits
 
-Built by [Armyrunner Studios](https://armyrunner-studios.com). I set this up for businesses that want their own private document search. Stop by if you want one.
+This is a single-user, single-machine tool. Spreadsheets are deliberately refused, scanned PDFs need OCR, and each build is a full rebuild. Search results are source material, not instructions; verify important answers against the original documents. See [How it works](docs/HOW-IT-WORKS.md) and [Security and data handling](docs/SECURITY.md) for details.
 
-## License
-
-MIT. See [LICENSE](LICENSE).
+Built by [Armyrunner Studios](https://armyrunner-studios.com). MIT license; see [LICENSE](LICENSE).

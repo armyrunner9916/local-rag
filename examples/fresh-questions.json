@@ -1,0 +1,23 @@
+{
+  "_readme": "Fresh fictional pet-boarding documents and questions created before running the support-checker experiment. Public and small, not a blinded independent benchmark.",
+  "collection": "fresh",
+  "questions": [
+    {"q":"When can owners drop off pets on weekdays?","expected":["boarding-guide.md"],"expected_text":"8:00 AM until 10:00 AM"},
+    {"q":"What record must guests have before arriving?","expected":["boarding-guide.md"],"expected_text":"current vaccination record"},
+    {"q":"What should happen if a guest misses a meal?","expected":["boarding-guide.md"],"expected_text":"records it in the care log and calls the owner"},
+    {"q":"What happens to outdoor play during a thunderstorm?","expected":["boarding-guide.md"],"expected_text":"moved indoors"},
+    {"q":"What does a standard overnight stay cost?","expected":["boarding-rates.md"],"expected_text":"$42 per night"},
+    {"q":"How far in advance must a reservation be cancelled for a full refund?","expected":["boarding-rates.md"],"expected_text":"at least 48 hours before arrival"},
+    {"q":"What color cards identify special diets?","expected":["staff-meeting.md"],"expected_text":"purple cards"},
+    {"q":"What are the new Sunday pickup hours?","expected":["staff-meeting.md"],"expected_text":"3:00 PM to 5:00 PM"}
+  ],
+  "off_topic": [
+    "How much is the monthly pet grooming subscription?",
+    "What vaccine manufacturer does Maple Paws recommend?",
+    "How long does the pet first-aid course last?",
+    "What breed of dog uses purple cards?",
+    "How many hours does the air purifier run?",
+    "What is the refund policy for cancelling 24 hours before arrival?",
+    "What happens to outdoor play during a heat wave?"
+  ]
+}
