@@ -1,7 +1,6 @@
 """Offline regression checks for ingestion and the MCP protocol surface."""
-import json
+import asyncio
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -64,27 +63,29 @@ class IngestionPolicyTests(unittest.TestCase):
 
 class MCPProtocolTests(unittest.TestCase):
     def test_stdio_initialization_lists_read_only_search(self):
-        requests = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": {"name": "offline-smoke-test", "version": "1"}}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-        ]
-        proc = subprocess.run(
-            [sys.executable, "-I", str(ROOT / "mcp" / "server.py"), "--config", str(ROOT / "config.example.json")],
-            input="".join(json.dumps(item) + "\n" for item in requests),
-            text=True, capture_output=True, timeout=20, cwd=ROOT,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        messages = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-        response = next((m for m in messages if m.get("id") == 2), None)
-        self.assertIsNotNone(response, (messages, proc.stderr))
-        self.assertNotIn("error", response)
-        tools = response["result"]["tools"]
-        search = next(t for t in tools if t["name"] == "search_docs")
-        self.assertTrue(search["annotations"]["readOnlyHint"])
-        self.assertIn("query", search["inputSchema"]["properties"])
+        # Use the SDK client for the real initialization handshake. Closing stdin
+        # immediately after sending all messages can cancel in-flight requests.
+        import anyio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        async def list_tools():
+            params = StdioServerParameters(
+                command=sys.executable,
+                args=["-I", str(ROOT / "mcp" / "server.py"), "--config", str(ROOT / "config.example.json")],
+                cwd=ROOT,
+            )
+            with anyio.fail_after(30):
+                async with stdio_client(params) as (read_stream, write_stream):
+                    async with ClientSession(read_stream, write_stream) as session:
+                        await session.initialize()
+                        return await session.list_tools()
+
+        result = asyncio.run(list_tools())
+        search = next(t for t in result.tools if t.name == "search_docs")
+        self.assertTrue(search.annotations.read_only_hint)
+        self.assertIn("query", search.input_schema["properties"])
+
 
 
 if __name__ == "__main__":
