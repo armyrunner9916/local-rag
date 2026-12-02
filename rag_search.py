@@ -313,8 +313,6 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
     rare = rare_terms(collection, query)
 
     def counts(score, h):
-        if day and h.get("date") == day:
-            return True
         lex = any(re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower()) for w in rare)
         return score >= hi or (score >= lo and lex)
 
@@ -326,7 +324,8 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
                 "results": []}
     strong = float(s["strong"])
     best = max(sc for sc, _ in kept)
-    results = [{"file": h["file_name"], "source_path": h["source_path"], "date": h["date"], "page": int(h["page"]),
+    results = [{"file": h["file_name"], "source_path": h["source_path"], "date": h["date"],
+                "date_source": h.get("date_source"), "page": int(h["page"]),
                 "score": round(sc, 3), "match": "strong" if sc >= strong else "weak", "status": h["status"],
                 "audience": h["audience"], "doc_kind": h["doc_kind"], "text": h["text"]}
                for sc, h in kept[:top_k]]

@@ -54,8 +54,9 @@ def evaluate(collection, questions, off_topic, top_k=5):
         res = R.search_docs(q, collection=collection, top_k=top_k)
         top = [x["file"] for x in res["results"]][:2]
         off_rows.append({"q": q, "route": res["route"], "best_score": res.get("best_score"), "top": top})
-        if res["route"] == "documents":
-            leaks.append({"q": q, "match": res.get("match"), "top": top})
+        # Every route other than explicit abstention fails this check, including live files.
+        if res["route"] != "not_found":
+            leaks.append({"q": q, "route": res["route"], "match": res.get("match"), "top": top})
     n = len(questions)
     summary = {"collection": collection, "questions": n, "hit1": h1, "hit3": h3, "mrr": round(rr / n, 3) if n else None,
                "off_topic": len(off_topic), "off_topic_leaked": len(leaks), "leaks": leaks}
