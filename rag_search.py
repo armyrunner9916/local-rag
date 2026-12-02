@@ -92,7 +92,8 @@ def logs_dir(cfg=None):
 
 def search_settings(cfg=None):
     s = {"strong": 0.60, "floor": 0.52, "lex_floor": 0.40, "rare_fraction": 0.05, "name_fraction": 0.25,
-         "rare_min_chunks": 3, "candidates_min": 15, "max_top_k": 20, "not_found_message": "not in these documents"}
+         "rare_min_chunks": 3, "candidates_min": 15, "max_top_k": 20,
+         "not_found_message": "No sufficiently relevant passage found in these documents."}
     s.update((cfg or load_config()).get("search", {}))
     return s
 

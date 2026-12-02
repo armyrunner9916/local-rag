@@ -34,7 +34,7 @@
     "rare_min_chunks": 3,
     "candidates_min": 15,
     "max_top_k": 20,
-    "not_found_message": "not in these documents"
+    "not_found_message": "No sufficiently relevant passage found in these documents."
   },
 
   "exclude": {

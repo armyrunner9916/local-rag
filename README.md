@@ -49,6 +49,8 @@ Check that the service and model are available (`ollama list` should show `qwen3
 
 The list shows included and skipped files. Evaluation prints the first matching file for each sample question, hit@1, hit@3, MRR and off-topic results. Review the results: file-level scores do not establish that a passage answers the question. A successful build is required before an MCP client can search the sample.
 
+For a broader set of business-document and near-miss cases, see the [acceptance benchmark](docs/BENCHMARK.md).
+
 ## Connect Claude
 
 Run the following from the repository directory to register with Claude Code:

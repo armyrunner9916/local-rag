@@ -17,7 +17,7 @@ The guard **tests itself before every build**. It checks a list of paths that mu
 
 - PDFs are read **page by page**, so every passage keeps its page number. (No OCR: scanned PDFs come in empty.)
 - Word files: paragraphs plus table rows.
-- HTML: visible text only.
+- HTML: text extracted by BeautifulSoup; review the output, as scripts or other non-visible text can be included.
 - Markdown and plain text: as-is.
 
 ## 3. Remove sensitive sentences
@@ -56,7 +56,7 @@ Hybrid search always returns *something*, so every candidate passage is checked 
 - it counts if its cosine similarity to the question is at least `floor`, **or**
 - its similarity is at least `lex_floor` **and** it contains a word from the question that is rare in this collection (in at most `rare_fraction` of passages; capitalized names typed in the question are allowed up to `name_fraction`).
 
-If nothing counts, the tool reports **"not in these documents"**. This means no candidate passed the configured floor; it does not prove the answer is absent. Passages that count are returned with `match: "strong"` (similarity at or above `strong`) or `"weak"`. Neither label verifies that a passage answers the question; check the source before relying on it.
+If nothing counts, the tool reports that no sufficiently relevant passage was found. This means no candidate passed the configured floor; it does not prove the answer is absent. Passages that count are returned with `match: "strong"` (similarity at or above `strong`) or `"weak"`. Neither label verifies that a passage answers the question; check the source before relying on it.
 
 `calibrate_floor.py` runs your test questions and off-topic questions with the floor turned off and shows, for a grid of `floor` / `lex_floor` values, how many answerable questions keep an answer and how many off-topic questions leak through.
 
@@ -67,7 +67,7 @@ A questions file lists real questions with the file(s) that should answer them, 
 - **hit@1**: the first passage came from an expected file
 - **hit@3**: an expected file was in the top three
 - **MRR**: mean reciprocal rank of the first expected file
-- **off-topic leaks**: off-topic questions that got an answer instead of "not in these documents"
+- **off-topic leaks**: off-topic questions that returned results rather than abstaining
 
 ## 9. Keep it fresh
 

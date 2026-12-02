@@ -64,7 +64,7 @@ def main():
         info = {"rebuilt": rc == 0, "rows_before": before, "rows_after": table_rows(col)}
         if rc != 0:
             info["error"] = last_line(se) or last_line(so)
-            out["problems"].append(f"{col}: rebuild failed, previous table kept ({info['rows_after']} rows): {info['error']}")
+            out["problems"].append(f"{col}: rebuild command failed (active table has {info['rows_after']} rows): {info['error']}")
         else:
             try:
                 b = json.loads((logs / f"{col}_build.json").read_text())
