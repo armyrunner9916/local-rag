@@ -1,11 +1,26 @@
 import contextlib
 import io
 import unittest
+from unittest.mock import patch
 
 import ingest
 
 
 class BuildProgressTests(unittest.TestCase):
+    def test_missing_or_unreadable_sources_stop_before_embedding(self):
+        for reason in ("source folder not found", "not found", "unreadable: OSError: broken"):
+            with self.subTest(reason=reason), patch('sys.argv', ['ingest.py', '--collection', 'sample']), \
+                 patch.object(ingest.R, 'load_config', return_value={}), \
+                 patch.object(ingest.R, 'collection_config', return_value={}), \
+                 patch.object(ingest, 'Guard'), patch.object(ingest, 'selftest', return_value=True), \
+                 patch.object(ingest, 'collect', return_value=([], [('source', reason)])), \
+                 patch.object(ingest, 'build_rows', return_value=([{'tokens': 1}], {})), \
+                 patch.object(ingest.R, 'ensure_ollama') as ensure, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(SystemExit, 'previous table kept'):
+                    ingest.main()
+                ensure.assert_not_called()
+
     def test_records_successful_stage(self):
         timings = {}
         output = io.StringIO()

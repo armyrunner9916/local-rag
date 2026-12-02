@@ -95,6 +95,8 @@ Create the questions file using [examples/sample-questions.json](examples/sample
 
 After documents change, run `.venv/bin/python -I refresh.py --only mydocs` or rebuild the collection. `refresh.py` compares evaluations to a saved baseline and exits nonzero on reported problems; it does not automatically schedule itself. Rebuild after changing embedding model or document/query templates: old and new embeddings may be incompatible even if their dimensions match.
 
+If a configured source is missing or a document cannot be read, a build stops before publishing and retains the previous index. Check the `SKIP` messages, restore the source or fix the file, and rebuild. Files intentionally excluded by policy do not stop a build.
+
 ## Troubleshooting
 
 - **Ollama or model unavailable:** check `ollama list`, start `ollama serve` if needed, and pull the configured model. The server may attempt to start Ollama, but does not download the model.

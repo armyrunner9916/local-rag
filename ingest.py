@@ -370,6 +370,9 @@ def main():
             st, au, kind = labels(p, rel, ccfg)
             print(f"  IN   {rel}  (status={st}, audience={au}, kind={kind}, date={doc_date(p, ccfg.get('date_overrides', {}))[0]})")
         return
+    if any(reason in ("source folder not found", "not found") or reason.startswith("unreadable:")
+           for _, reason in skipped):
+        sys.exit("source missing or unreadable; nothing built, previous table kept; see SKIP messages above")
     if not rows:
         sys.exit("no passages to index; nothing built, previous table kept")
     table = R.table_name(a.collection, cfg)
