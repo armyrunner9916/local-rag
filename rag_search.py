@@ -191,6 +191,8 @@ _STOP = set(("the a an and or of to in on for with what whats how did do does my
 # Broad context words and dates alone are poor evidence that a weak match answers a question.
 # This is a deliberately conservative, optional heuristic, not a semantic answer verifier.
 _EVIDENCE_GENERIC = set("price prices employee employees team time weekly company companies business current".split())
+# These indicate a question's requested answer, rather than a topic. Kept deliberately small.
+_SINGLETON_INTENT = {"deadline", "due"}
 
 
 def _tokens(s):
@@ -203,10 +205,26 @@ def evidence_terms(query, text):
     return sorted(query_words & set(_tokens(text)))
 
 
-def passes_floor(score, has_rare_word, floor, lex_floor, *, evidence_count=0, weak_min_evidence=0, strong=0.60):
+def distinctive_singleton(collection, query, text):
+    """Conservative single-topic fallback; a unique word is evidence, not proof of an answer."""
+    terms = {w for w in _tokens(query) if w not in _EVIDENCE_GENERIC and w not in _SINGLETON_INTENT
+             and not any(c.isdigit() for c in w)}
+    if len(terms) != 1:
+        return False
+    term = next(iter(terms))
+    if len(term) < 7 or not term.isalpha() or term not in set(_tokens(text)):
+        return False
+    # Populate the document-frequency cache, then require presence in exactly one indexed passage.
+    rare_terms(collection, query)
+    counts, _ = _df[(collection, active_table_name(table_name(collection)))]
+    return counts[term] == 1
+
+
+def passes_floor(score, has_rare_word, floor, lex_floor, *, evidence_count=0, weak_min_evidence=0, strong=0.60,
+                 distinctive=False):
     """Apply the similarity floor and optional evidence requirement to weak results."""
     accepted = score >= floor or (score >= lex_floor and has_rare_word)
-    return accepted and (score >= strong or evidence_count >= weak_min_evidence)
+    return accepted and (score >= strong or evidence_count >= weak_min_evidence or (distinctive and score >= floor))
 
 
 _df = {}
@@ -412,8 +430,11 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
         lex = any(re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower()) for w in rare)
         # floor override is for diagnostics/calibration; it must return all candidates.
         min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0))) if floor is None else 0
+        singleton = bool(ccfg.get("weak_distinctive_singleton", s.get("weak_distinctive_singleton", False)))
+        distinct = (singleton and min_evidence > 0 and score >= hi and score < float(s["strong"])
+                    and distinctive_singleton(collection, query, h["text"]))
         return passes_floor(score, lex, hi, lo, evidence_count=len(evidence_terms(query, h["text"])),
-                            weak_min_evidence=min_evidence, strong=float(s["strong"]))
+                            weak_min_evidence=min_evidence, strong=float(s["strong"]), distinctive=distinct)
 
     scored = [(cosine(qvec, h["vector"]), h) for h in hits]
     kept = [(sc, h) for sc, h in scored if counts(sc, h)]

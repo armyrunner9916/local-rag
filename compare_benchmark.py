@@ -24,24 +24,29 @@ def main():
     cfg["logs_dir"] = str(temp / "build-logs")
     cfg["collections"]["sample"].pop("weak_min_evidence", None)
     configs = {}
-    for name, minimum in (("baseline", 0), ("experimental", 2)):
+    for name, minimum, singleton in (("baseline", 0, False), ("two-word", 2, False), ("single-topic", 2, True)):
         current = json.loads(json.dumps(cfg))
         current["search"]["weak_min_evidence"] = minimum
+        current["search"]["weak_distinctive_singleton"] = singleton
         current["logs_dir"] = str(temp / (name + "-logs"))
         path = temp / (name + ".json")
         path.write_text(json.dumps(current, indent=2), encoding="utf-8")
         configs[name] = path
     print(f"Isolated benchmark files: {temp}", flush=True)
     run("ingest.py", "--config", str(configs["baseline"]), "--collection", "sample")
-    for name, config in configs.items():
-        result = run("eval.py", "--config", str(config), "--collection", "sample", "--questions",
-                     "examples/business-benchmark.json", "--json", capture=True)
-        summary = json.loads(result.stdout.strip().splitlines()[-1])
-        print(f"\n{name.upper()} (weak_min_evidence={0 if name == 'baseline' else 2})")
-        print(result.stdout.strip())
-        print(f"Detailed results: {temp / (name + '-logs') / 'eval_sample.json'}")
-        if result.stderr:
-            print(result.stderr, file=sys.stderr)
+    for dataset, questions in (("original", "examples/business-benchmark.json"),
+                               ("additional", "examples/business-holdout.json")):
+        for name, config in configs.items():
+            current = json.loads(config.read_text(encoding="utf-8"))
+            current["logs_dir"] = str(temp / f"{dataset}-{name}-logs")
+            config.write_text(json.dumps(current, indent=2), encoding="utf-8")
+            result = run("eval.py", "--config", str(config), "--collection", "sample", "--questions",
+                         questions, "--json", capture=True)
+            print(f"\n{dataset.upper()} / {name.upper()}")
+            print(result.stdout.strip())
+            print(f"Detailed results: {temp / (dataset + '-' + name + '-logs') / 'eval_sample.json'}")
+            if result.stderr:
+                print(result.stderr, file=sys.stderr)
     print("\nCompare supporting passage hit@1/hit@3 and off-topic leaks; inspect the detailed results.")
     print("This benchmark uses fictional data and is too small to prove general retrieval quality.")
 

@@ -1,0 +1,20 @@
+{
+  "_readme": "Additional fictional business questions for evaluating retrieval changes. Supporting markers are not a substitute for checking the full answer.",
+  "collection": "sample",
+  "questions": [
+    {"q": "When are timesheets due?", "expected": ["employee-handbook.md"], "expected_text": "noon every Friday"},
+    {"q": "How do workers sign out equipment?", "expected": ["employee-handbook.md"], "expected_text": "signed out on the clipboard"},
+    {"q": "What happens to mowing when it rains?", "expected": ["employee-handbook.md"], "expected_text": "rescheduled to the next open weekday"},
+    {"q": "What happens when damaged equipment is found?", "expected": ["employee-handbook.md"], "expected_text": "red tag"},
+    {"q": "How much does fall leaf cleanup cost?", "expected": ["service-price-sheet.pdf"], "expected_text": "from $180"},
+    {"q": "What certification will two crew members pursue?", "expected": ["crew-meeting-recap-2025-04-14.md"], "expected_text": "irrigation contractor course"}
+  ],
+  "off_topic": [
+    "What is the deadline for timesheet approvals?",
+    "When are timesheets audited by payroll?",
+    "What is the price of winter snow plowing?",
+    "What is the policy on lost safety glasses?",
+    "Which manufacturer makes the new mower?",
+    "How much does employee dental insurance cost?"
+  ]
+}

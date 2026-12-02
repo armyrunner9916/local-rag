@@ -2,13 +2,13 @@
 
 This small benchmark exercises the fictional landscaping documents in `examples/sample-docs`. It includes everyday questions, current and old pricing, internal-only information, unrelated questions, and plausible business questions that the sample documents do not answer. It is a starting point for finding failures, not a certification of accuracy, privacy, or performance. No results are claimed without a run.
 
-To compare the original retrieval rule against the experimental weak-evidence rule on the **same** isolated index, start Ollama and run:
+To compare the original retrieval rule, the experimental two-word rule, and its experimental single-topic fallback on the **same** isolated index, start Ollama and run:
 
 ```bash
 .venv/bin/python -I compare_benchmark.py
 ```
 
-The script reports baseline (`weak_min_evidence=0`) and experimental (`weak_min_evidence=2`) results and saves their logs in separate folders. It does not change your normal config or index. It builds a new sample index once, so it needs the embedding model. Compare both the supporting-passage hits and off-topic leaks. The two runs use the same model, chunks, and documents; they measure the evidence rule rather than different chunk sizes.
+The script reports three rules on both the original question set and a separate additional set, saving their logs in separate folders. It does not change your normal config or index. It builds a new sample index once, so it needs the embedding model. Compare both the supporting-passage hits and off-topic leaks. All runs use the same model, chunks, and documents; they measure the evidence rules rather than different chunk sizes. The additional questions use the same small corpus and are not an independent external benchmark. Avoid tuning to their results: a true holdout needs to stay unseen during development.
 
 ## Run on an isolated index
 

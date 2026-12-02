@@ -1,5 +1,6 @@
 """Behavioral checks for the optional weak-result evidence rule and benchmark markers."""
 import unittest
+from collections import Counter
 from unittest.mock import patch
 
 import eval as evaluation
@@ -8,6 +9,25 @@ import rag_search as R
 
 
 class WeakEvidenceTests(unittest.TestCase):
+    def test_unique_single_topic_can_pass_but_related_questions_cannot(self):
+        counts = Counter({"timesheets": 1, "landscaping": 1, "services": 1, "price": 2})
+        with patch.object(R, "rare_terms", return_value=[]), patch.object(R, "table_name", return_value="sample"), \
+             patch.object(R, "active_table_name", return_value="sample-build"), \
+             patch.dict(R._df, {("sample", "sample-build"): (counts, 7)}, clear=True):
+            text = "Timesheets are due by noon every Friday."
+            self.assertTrue(R.distinctive_singleton("sample", "When is the deadline for weekly timesheets?", text))
+            self.assertFalse(R.distinctive_singleton("sample", "When are timesheets audited?", text))
+            self.assertFalse(R.distinctive_singleton("sample", "What is the price of snow removal?", "Service price sheet"))
+            self.assertFalse(R.distinctive_singleton("sample", "What is the company's refund policy for cancelled landscaping services?", "Landscaping work"))
+            self.assertFalse(R.distinctive_singleton("sample", "What is the price?", "Service price sheet"))
+            self.assertFalse(R.distinctive_singleton("sample", "When are timesheets due?", "No timesheet details."))
+            counts["timesheets"] = 2
+            self.assertFalse(R.distinctive_singleton("sample", "When are timesheets due?", text))
+
+    def test_unique_fallback_needs_main_floor(self):
+        self.assertTrue(R.passes_floor(.558, True, .52, .40, weak_min_evidence=2, distinctive=True))
+        self.assertFalse(R.passes_floor(.50, True, .52, .40, weak_min_evidence=2, distinctive=True))
+
     def test_context_words_or_dates_alone_do_not_satisfy_weak_rule(self):
         cases = [
             ("What is the price of snow removal?", "Service price sheet: weekly mowing $55."),

@@ -18,7 +18,7 @@ FLOORS = (0.40, 0.44, 0.48, 0.52, 0.55, 0.58, 0.60, 0.65)
 LEX_FLOORS = (0.30, 0.36, 0.40, 0.45)
 
 
-def features(collection, q, flags=None, expected=None, expected_text=None):
+def features(collection, q, flags=None, expected=None, expected_text=None, use_singleton=False):
     """Candidate features and whether each one satisfies the expected-source/marker check."""
     r = R.search_docs(q, collection=collection, floor=-1.0, top_k=10, **(flags or {}))
     if r["route"] == "live_files":
@@ -30,6 +30,7 @@ def features(collection, q, flags=None, expected=None, expected_text=None):
     return [{"score": x["score"],
              "lex": any(re.search(r"\b" + re.escape(w) + r"\b", x["text"].lower()) for w in rare),
              "evidence": len(R.evidence_terms(q, x["text"])),
+             "distinctive": use_singleton and R.distinctive_singleton(collection, q, x["text"]),
              "expected": expected is not None and is_expected(x["file"], expected)
                          and (marker is None or marker in " ".join(x["text"].casefold().split()))}
             for x in r["results"] if x.get("score") is not None]
@@ -43,18 +44,20 @@ def main():
     a = ap.parse_args()
     R.load_config(a.config)
     questions, off_topic = load_questions(a.collection, a.questions)
-    P = [(item["q"], features(a.collection, item["q"], item.get("flags"), item["expected"], item.get("expected_text"))) for item in questions]
-    N = [(q, features(a.collection, q)) for q in off_topic]
-    best = lambda fs: max((x["score"] for x in fs), default=0.0)
-    best_expected = lambda fs: max((x["score"] for x in fs if x["expected"]), default=0.0)
     s = R.search_settings()
     ccfg = R.collection_config(a.collection)
+    use_singleton = bool(ccfg.get("weak_distinctive_singleton", s.get("weak_distinctive_singleton", False)))
+    P = [(item["q"], features(a.collection, item["q"], item.get("flags"), item["expected"], item.get("expected_text"), use_singleton)) for item in questions]
+    N = [(q, features(a.collection, q, use_singleton=use_singleton)) for q in off_topic]
+    best = lambda fs: max((x["score"] for x in fs), default=0.0)
+    best_expected = lambda fs: max((x["score"] for x in fs if x["expected"]), default=0.0)
     min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0)))
     grid = []
     for F in FLOORS:
         for L in (x for x in LEX_FLOORS if x <= F):
             ok = lambda x: R.passes_floor(x["score"], x["lex"], F, L, evidence_count=x["evidence"],
-                                          weak_min_evidence=min_evidence, strong=float(s["strong"]))
+                                          weak_min_evidence=min_evidence, strong=float(s["strong"]),
+                                          distinctive=x["distinctive"])
             grid.append({"floor": F, "lex_floor": L, "kept": sum(any(ok(x) and x["expected"] for x in fs) for _, fs in P),
                          "leaked": sum(any(ok(x) for x in fs) for _, fs in N)})
     pmin = min((best_expected(fs) for _, fs in P), default=0.0)
@@ -68,7 +71,7 @@ def main():
     d = R.logs_dir()
     d.mkdir(parents=True, exist_ok=True)
     (d / f"floor_calibration_{a.collection}.json").write_text(json.dumps(out, indent=1))
-    print(f"weak_min_evidence={min_evidence}; candidates use rounded scores, and source/marker matches are not answer verification")
+    print(f"weak_min_evidence={min_evidence}, weak_distinctive_singleton={use_singleton}; candidates use rounded scores, and source/marker matches are not answer verification")
     print(f"lowest best expected-passage score: {out['in_scope_min_best']}; "
           f"highest among off-topic: {out['off_topic_max_best']} (gap {out['gap']}, midpoint {mid})")
     for g in grid:
