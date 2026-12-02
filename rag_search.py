@@ -195,28 +195,42 @@ _EVIDENCE_GENERIC = set("price prices employee employees team time weekly compan
 _SINGLETON_INTENT = {"deadline", "due"}
 
 
-def _tokens(s):
-    return [w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", s.lower()) if w not in _STOP and len(w) >= 3]
+def _tokens(s, normalize=False):
+    words = [w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", s.lower()) if w not in _STOP and len(w) >= 3]
+    if not normalize:
+        return words
+    # Narrow English s-ending experiment; deliberately does not claim full stemming or handle irregular forms.
+    return [w[:-1] if len(w) >= 5 and w.isalpha() and w.endswith('s')
+            and not w.endswith(('ss', 'us', 'is')) else w for w in words]
 
 
-def evidence_terms(query, text):
+def lexical_normalization(collection):
+    cfg = load_config()
+    setting = collection_config(collection, cfg).get('lexical_normalization', search_settings(cfg).get('lexical_normalization', 'off'))
+    if setting not in ('off', 'simple_s'):
+        raise ValueError(f'unknown lexical_normalization: {setting!r}')
+    return setting == 'simple_s'
+
+
+def evidence_terms(query, text, normalize=False):
     """Distinct specific query terms present in a passage; dates and generic words do not count."""
-    query_words = {w for w in _tokens(query) if w not in _EVIDENCE_GENERIC and not any(c.isdigit() for c in w)}
-    return sorted(query_words & set(_tokens(text)))
+    query_words = {w for w in _tokens(query, normalize) if w not in _EVIDENCE_GENERIC and not any(c.isdigit() for c in w)}
+    return sorted(query_words & set(_tokens(text, normalize)))
 
 
 def distinctive_singleton(collection, query, text):
     """Conservative single-topic fallback; a unique word is evidence, not proof of an answer."""
-    terms = {w for w in _tokens(query) if w not in _EVIDENCE_GENERIC and w not in _SINGLETON_INTENT
+    normalize = lexical_normalization(collection)
+    terms = {w for w in _tokens(query, normalize) if w not in _EVIDENCE_GENERIC and w not in _SINGLETON_INTENT
              and not any(c.isdigit() for c in w)}
     if len(terms) != 1:
         return False
     term = next(iter(terms))
-    if len(term) < 7 or not term.isalpha() or term not in set(_tokens(text)):
+    if len(term) < 7 or not term.isalpha() or term not in set(_tokens(text, normalize)):
         return False
     # Populate the document-frequency cache, then require presence in exactly one indexed passage.
     rare_terms(collection, query)
-    counts, _ = _df[(collection, active_table_name(table_name(collection)))]
+    counts, _ = _df[_df_key(collection, normalize)]
     return counts[term] == 1
 
 
@@ -234,22 +248,35 @@ def passes_floor(score, has_rare_word, floor, lex_floor, *, evidence_count=0, we
 _df = {}
 
 
+def _df_key(collection, normalize):
+    key = (collection, active_table_name(table_name(collection)))
+    return key + ('simple_s',) if normalize else key
+
+
+def matched_rare_terms(text, rare, normalize=False):
+    if normalize:
+        return sorted(set(rare) & set(_tokens(text, True)))
+    return [w for w in rare if re.search(r'\b' + re.escape(w) + r'\b', text.lower())]
+
+
 def rare_terms(collection, q):
     """Question words that are rare in the collection (document frequency, cached). Capitalized names typed in
     the question count too, as long as they appear in at most `name_fraction` of the chunks."""
     s = search_settings()
-    cache_key = (collection, active_table_name(table_name(collection)))
+    normalize = lexical_normalization(collection)
+    cache_key = _df_key(collection, normalize)
     if cache_key not in _df:
         import collections as C
         texts = _table(collection).to_arrow().column("text").to_pylist()   # read-only
         cnt = C.Counter()
         for t in texts:
-            cnt.update(set(_tokens(t)))
+            cnt.update(set(_tokens(t, normalize)))
         _df[cache_key] = (cnt, len(texts))
     cnt, n = _df[cache_key]
     lo = int(s["rare_min_chunks"])
-    rare = {w for w in set(_tokens(q)) if 0 < cnt[w] <= max(lo, int(float(s["rare_fraction"]) * n))}
+    rare = {w for w in set(_tokens(q, normalize)) if 0 < cnt[w] <= max(lo, int(float(s["rare_fraction"]) * n))}
     names = {w.lower() for w in re.findall(r"(?<![.?!]\s)(?<!^)\b[A-Z][a-zA-Z\-]{2,}", q.strip())}
+    names = {x for name in names for x in _tokens(name, normalize)}
     rare |= {w for w in names if w not in _STOP and 0 < cnt[w] <= max(lo, int(float(s["name_fraction"]) * n))}
     return sorted(rare)
 
@@ -429,16 +456,17 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
     else:
         hi = lo = float(floor)
     rare = rare_terms(collection, query)
+    normalize = lexical_normalization(collection)
 
     def counts(score, h):
-        lex = any(re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower()) for w in rare)
+        lex = bool(matched_rare_terms(h["text"], rare, normalize))
         # floor override is for diagnostics/calibration; it must return all candidates.
         min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0))) if floor is None else 0
         all_evidence = int(ccfg.get("all_min_evidence", s.get("all_min_evidence", 0))) if floor is None else 0
         singleton = bool(ccfg.get("weak_distinctive_singleton", s.get("weak_distinctive_singleton", False)))
         distinct = (singleton and min_evidence > 0 and score >= hi and score < float(s["strong"])
                     and distinctive_singleton(collection, query, h["text"]))
-        return passes_floor(score, lex, hi, lo, evidence_count=len(evidence_terms(query, h["text"])),
+        return passes_floor(score, lex, hi, lo, evidence_count=len(evidence_terms(query, h["text"], normalize)),
                             weak_min_evidence=min_evidence, strong=float(s["strong"]), distinctive=distinct,
                             all_min_evidence=all_evidence)
 

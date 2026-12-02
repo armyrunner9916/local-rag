@@ -26,6 +26,22 @@ The output reports supporting-passage ranks, unwanted results for unanswered que
 
 Both models use the same thresholds and Qwen prompt template for an initial comparison, not separate model-specific calibration. Similarity values can differ between embedding models, so an apparent improvement or regression may reflect the thresholds as well as retrieval quality. Do not copy thresholds from one model to another without evaluating them.
 
+## Compare word variants and a local support checker
+
+Start a local Ollama service, then run:
+
+```bash
+ollama pull qwen3-embedding:0.6b
+ollama pull qwen2.5:1.5b
+.venv/bin/python -I compare_support.py
+```
+
+The script builds isolated indexes for the fictional sample, bicycle-workshop, and fresh pet-boarding documents. It compares the existing exact word matching with an experimental English-only `simple_s` rule and then asks a separate local model whether each of the first three candidate passages from the word-variant run supports the full question. It prints retrieval metrics, a rain-day result, checker metrics, timing and errors. Detailed checker verdicts are written into the printed temporary directory. Only included fictional passages are sent to the local Ollama service; the checker refuses non-local URLs. This is a research benchmark, not an MCP feature or a production answer verifier.
+
+The simple rule only removes a trailing `s` from some longer English words. It can conflate unrelated words and does not handle most inflections, synonyms, or languages. It is disabled by default. The checker can be wrong even when it quotes real text. It validates that a positive verdict includes an exact passage quotation, but that alone does not establish that the quotation answers the question. Invalid responses, missing quotations and request failures are reported as errors, not successful abstentions. The reported checker score only considers up to three candidates, and a supporting-text marker is not full answer evaluation.
+
+The fresh corpus was written before this checker was run; it is public, small, synthetic, and not a blinded independent test. Use additional independently authored material and review passages manually before adopting a rule. The script and detailed verdicts may contain questions, document names, and quoted text; protect or delete them as appropriate. Never include sensitive documents in a test that you plan to share without reviewing data handling first.
+
 ## Run on an isolated index
 
 Install the dependencies and start Ollama with `qwen3-embedding:0.6b`, as described in the README. From the repository root, the following creates a temporary config, database, and log folder; it does not replace your normal index. Keep the terminal open so `BENCH_DIR` is available for the commands below.

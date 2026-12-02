@@ -25,6 +25,7 @@ def diagnose(collection, query, marker=None, top_k=5):
         ids = {h["id"] for h in dated}
         hits = dated + [h for h in hits if h["id"] not in ids]
     rare = R.rare_terms(collection, query)
+    normalize = R.lexical_normalization(collection)
     high = float(cc.get("floor", s["floor"]))
     low = float(cc.get("lex_floor", s["lex_floor"]))
     minimum = int(cc.get("weak_min_evidence", s.get("weak_min_evidence", 0)))
@@ -34,8 +35,8 @@ def diagnose(collection, query, marker=None, top_k=5):
     out = []
     for rank, h in enumerate(hits, 1):
         score = R.cosine(qvec, h["vector"])
-        lex = [w for w in rare if re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower())]
-        evidence = R.evidence_terms(query, h["text"])
+        lex = R.matched_rare_terms(h["text"], rare, normalize)
+        evidence = R.evidence_terms(query, h["text"], normalize)
         distinctive = bool(singleton and minimum and score >= high and score < strong and
                            R.distinctive_singleton(collection, query, h["text"]))
         passed = R.passes_floor(score, bool(lex), high, low, evidence_count=len(evidence),

@@ -25,6 +25,8 @@
   },
 
   "search": {
+    "_lexical_normalization": "Experimental English s-ending matching: 'simple_s' may match rain/rains but can conflate unrelated words. 'off' preserves exact matching. Evaluate before enabling.",
+    "lexical_normalization": "off",
     "_floor": "A passage counts if cosine >= floor, or cosine >= lex_floor and it contains a question word that is rare in the collection. Each collection can override floor and lex_floor. Tune with calibrate_floor.py.",
     "floor": 0.52,
     "lex_floor": 0.40,

@@ -18,7 +18,7 @@ FLOORS = (0.40, 0.44, 0.48, 0.52, 0.55, 0.58, 0.60, 0.65)
 LEX_FLOORS = (0.30, 0.36, 0.40, 0.45)
 
 
-def features(collection, q, flags=None, expected=None, expected_text=None, use_singleton=False):
+def features(collection, q, flags=None, expected=None, expected_text=None, use_singleton=False, normalize=False):
     """Candidate features and whether each one satisfies the expected-source/marker check."""
     r = R.search_docs(q, collection=collection, floor=-1.0, top_k=10, **(flags or {}))
     if r["route"] == "live_files":
@@ -28,8 +28,8 @@ def features(collection, q, flags=None, expected=None, expected_text=None, use_s
     if marker == "":
         raise ValueError("expected_text must not be empty")
     return [{"score": x["score"],
-             "lex": any(re.search(r"\b" + re.escape(w) + r"\b", x["text"].lower()) for w in rare),
-             "evidence": len(R.evidence_terms(q, x["text"])),
+             "lex": bool(R.matched_rare_terms(x["text"], rare, normalize)),
+             "evidence": len(R.evidence_terms(q, x["text"], normalize)),
              "distinctive": use_singleton and R.distinctive_singleton(collection, q, x["text"]),
              "expected": expected is not None and is_expected(x["file"], expected)
                          and (marker is None or marker in " ".join(x["text"].casefold().split()))}
@@ -47,8 +47,9 @@ def main():
     s = R.search_settings()
     ccfg = R.collection_config(a.collection)
     use_singleton = bool(ccfg.get("weak_distinctive_singleton", s.get("weak_distinctive_singleton", False)))
-    P = [(item["q"], features(a.collection, item["q"], item.get("flags"), item["expected"], item.get("expected_text"), use_singleton)) for item in questions]
-    N = [(q, features(a.collection, q, use_singleton=use_singleton)) for q in off_topic]
+    normalize = R.lexical_normalization(a.collection)
+    P = [(item["q"], features(a.collection, item["q"], item.get("flags"), item["expected"], item.get("expected_text"), use_singleton, normalize)) for item in questions]
+    N = [(q, features(a.collection, q, use_singleton=use_singleton, normalize=normalize)) for q in off_topic]
     best = lambda fs: max((x["score"] for x in fs), default=0.0)
     best_expected = lambda fs: max((x["score"] for x in fs if x["expected"]), default=0.0)
     min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0)))
