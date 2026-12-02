@@ -3,6 +3,7 @@
 This is a benchmark, not a production answer verifier. It creates separate temporary indexes.
 """
 import argparse
+import http.client
 import json
 import subprocess
 import sys
@@ -86,7 +87,7 @@ def checker_summary(rows, model, dataset):
                 if verdict['supported']:
                     accepted.append(result)
                 failed.append({'file': result['file'], 'supported': verdict['supported'], 'evidence': verdict['evidence']})
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            except (httpx.HTTPError, http.client.HTTPException, OSError, ValueError, KeyError, TypeError) as exc:
                 failed.append({'file': result['file'], 'error': str(exc)[:300]})
                 errors.append({'question': row['question'], 'file': result['file'], 'error': str(exc)[:300]})
         details.append({'question': row['question'], 'kind': row['kind'], 'candidate_checks': failed})
@@ -113,12 +114,14 @@ def checker_summary(rows, model, dataset):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--checker-model', default='qwen2.5:1.5b')
+    ap.add_argument('--dataset', choices=[name for name, _, _ in DATASETS],
+                    help='run only this question set (default: all sets)')
     a = ap.parse_args()
+    datasets = [entry for entry in DATASETS if a.dataset is None or entry[0] == a.dataset]
     try:
-        available = httpx.get('http://127.0.0.1:11434/api/tags', timeout=5, trust_env=False)
-        available.raise_for_status()
-        names = {x.get('name') for x in available.json().get('models', [])}
-    except (httpx.HTTPError, ValueError) as exc:
+        available = S.local_json('http://127.0.0.1:11434', '/api/tags', timeout=5)
+        names = {x.get('name') for x in available.get('models', [])}
+    except (http.client.HTTPException, OSError, ValueError) as exc:
         raise SystemExit(f'Cannot reach local Ollama: {exc}')
     for name in ('qwen3-embedding:0.6b', a.checker_model):
         if name not in names:
@@ -128,7 +131,7 @@ def main():
     cfg = build_config(root)
     config = root / 'config.json'
     config.write_text(json.dumps(cfg, indent=2), encoding='utf-8')
-    for collection in ('sample', 'independent', 'fresh'):
+    for collection in dict.fromkeys(collection for _, collection, _ in datasets):
         print(f'Building {collection} index...', flush=True)
         subprocess.run([sys.executable, '-I', 'ingest.py', '--config', str(config), '--collection', collection],
                        cwd=HERE, check=True)
@@ -136,7 +139,7 @@ def main():
     for mode in ('off', 'simple_s'):
         cfg['search']['lexical_normalization'] = mode
         config.write_text(json.dumps(cfg, indent=2), encoding='utf-8')
-        for dataset, collection, path in DATASETS:
+        for dataset, collection, path in datasets:
             start = time.perf_counter()
             rows = collect(config, dataset, collection, path)
             all_rows[(mode, dataset)] = rows
@@ -145,7 +148,7 @@ def main():
                 rain = next(row for row in rows if row['question'] == 'What happens to mowing when it rains?')
                 files = [{'file': x['file'], 'score': x['score']} for x in rain['response']['results']]
                 print(f'RAIN {mode}: {json.dumps(files)}', flush=True)
-    for dataset, _, _ in DATASETS:
+    for dataset, _, _ in datasets:
         rows = all_rows[('simple_s', dataset)]
         result = checker_summary(rows, a.checker_model, dataset)
         (root / f'{dataset}-checker.json').write_text(json.dumps(result, indent=2), encoding='utf-8')

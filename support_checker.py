@@ -3,9 +3,8 @@
 The result is an untrusted model judgment, not a guarantee of factual support.
 """
 import json
+import http.client
 from urllib.parse import urlparse
-
-import httpx
 
 SCHEMA = {"type": "object", "properties": {"supported": {"type": "boolean"}, "evidence": {"type": "string"}},
           "required": ["supported", "evidence"], "additionalProperties": False}
@@ -17,9 +16,29 @@ SYSTEM = ("Decide whether the passage explicitly supplies all facts needed to an
 
 def validate_local_url(url):
     parsed = urlparse(url)
-    if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1') or parsed.username or parsed.password:
+    if (parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1')
+            or parsed.username or parsed.password or parsed.path not in ('', '/') or parsed.query or parsed.fragment):
         raise ValueError('support checker requires a local HTTP Ollama URL')
     return url.rstrip('/')
+
+
+def local_json(url, path, payload=None, timeout=180):
+    """Talk to loopback over plain HTTP, without setting up an unrelated TLS context or proxy."""
+    parsed = urlparse(validate_local_url(url))
+    connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
+    try:
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8') if payload is not None else None
+        headers = {'Content-Type': 'application/json'} if body is not None else {}
+        connection.request('POST' if body is not None else 'GET', path, body=body, headers=headers)
+        response = connection.getresponse()
+        data = response.read(1024 * 1024 + 1)
+        if response.status != 200:
+            raise ValueError(f'local Ollama returned HTTP {response.status}')
+        if len(data) > 1024 * 1024:
+            raise ValueError('local Ollama response exceeds 1 MiB')
+        return json.loads(data)
+    finally:
+        connection.close()
 
 
 def check(question, passage, *, model='qwen2.5:1.5b', url='http://127.0.0.1:11434'):
@@ -28,9 +47,7 @@ def check(question, passage, *, model='qwen2.5:1.5b', url='http://127.0.0.1:1143
                'options': {'temperature': 0, 'num_predict': 256},
                'messages': [{'role': 'system', 'content': SYSTEM},
                             {'role': 'user', 'content': json.dumps({'question': question, 'passage': passage}, ensure_ascii=False)}]}
-    response = httpx.post(url + '/api/chat', json=request, timeout=180, trust_env=False)
-    response.raise_for_status()
-    data = response.json()
+    data = local_json(url, '/api/chat', request)
     try:
         result = json.loads(data['message']['content'])
     except (KeyError, TypeError, ValueError) as exc:

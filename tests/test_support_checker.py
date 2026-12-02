@@ -1,41 +1,61 @@
 import json
+import threading
 import unittest
-from unittest.mock import Mock, patch
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 import support_checker as checker
 import compare_support
 
 
 def response(value):
-    result = Mock()
-    result.json.return_value = {'message': {'content': json.dumps(value)}}
-    return result
+    return {'message': {'content': json.dumps(value)}}
 
 
 class SupportCheckerTests(unittest.TestCase):
+    def test_local_http_does_not_require_certificate_store(self):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"models": []}')
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch('ssl.create_default_context', side_effect=RuntimeError('bad certificate store')):
+                data = checker.local_json(f'http://127.0.0.1:{server.server_port}', '/api/tags')
+            self.assertEqual(data, {'models': []})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_accepts_exact_quote_and_sends_local_json_request(self):
-        with patch.object(checker.httpx, 'post', return_value=response({'supported': True, 'evidence': 'due Friday'})) as post:
+        with patch.object(checker, 'local_json', return_value=response({'supported': True, 'evidence': 'due Friday'})) as post:
             result = checker.check('When?', 'The payment is due Friday.', model='mock')
         self.assertTrue(result['supported'])
-        self.assertFalse(post.call_args.kwargs['trust_env'])
-        self.assertEqual(post.call_args.kwargs['json']['model'], 'mock')
-        self.assertEqual(post.call_args.kwargs['json']['format'], checker.SCHEMA)
+        self.assertEqual(post.call_args.args[2]['model'], 'mock')
+        self.assertEqual(post.call_args.args[2]['format'], checker.SCHEMA)
 
     def test_rejects_unsupported_quote_and_invalid_data(self):
         for value in ({'supported': True, 'evidence': 'made up quotation'},
                       {'supported': 'true', 'evidence': 'due Friday'},
                       {'supported': True, 'evidence': ''}):
-            with self.subTest(value=value), patch.object(checker.httpx, 'post', return_value=response(value)):
+            with self.subTest(value=value), patch.object(checker, 'local_json', return_value=response(value)):
                 with self.assertRaises(ValueError):
                     checker.check('When?', 'The payment is due Friday.')
 
     def test_unsupported_is_not_a_guess(self):
-        with patch.object(checker.httpx, 'post', return_value=response({'supported': False, 'evidence': 'ignored'})):
+        with patch.object(checker, 'local_json', return_value=response({'supported': False, 'evidence': 'ignored'})):
             self.assertEqual(checker.check('When?', 'No date given.'), {'supported': False, 'evidence': ''})
 
     def test_remote_and_credentials_urls_rejected_before_request(self):
-        for url in ('https://example.com', 'http://example.com', 'http://user@localhost:11434'):
-            with self.subTest(url=url), patch.object(checker.httpx, 'post') as post:
+        for url in ('https://example.com', 'http://example.com', 'http://user@localhost:11434', 'http://localhost:11434/path'):
+            with self.subTest(url=url), patch.object(checker, 'local_json') as post:
                 with self.assertRaises(ValueError):
                     checker.check('q', 'p', url=url)
                 post.assert_not_called()
