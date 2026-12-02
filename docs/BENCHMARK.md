@@ -10,6 +10,22 @@ To compare the original retrieval rule, the experimental two-word rule, and its 
 
 The script reports three rules on both the original question set and a separate additional set, saving their logs in separate folders. It does not change your normal config or index. It builds a new sample index once, so it needs the embedding model. Compare both the supporting-passage hits and off-topic leaks. All runs use the same model, chunks, and documents; they measure the evidence rules rather than different chunk sizes. The additional questions use the same small corpus and are not an independent external benchmark. Avoid tuning to their results: a true holdout needs to stay unseen during development.
 
+## Compare local embedding models
+
+To compare Qwen 0.6B and 4B on separate indexes, first install both Ollama models and then run:
+
+```bash
+ollama pull qwen3-embedding:0.6b
+ollama pull qwen3-embedding:4b
+.venv/bin/python -I compare_models.py
+```
+
+The script indexes the landscaping sample and a new fictional bicycle-workshop collection separately for each model. It then runs the same three question sets under three rules: baseline, weak-match evidence with the single-topic fallback, and an experimental lexical check applied to all candidates including strong matches. All-candidate evidence is a heuristic, not an answer-verification model; it may discard correct paraphrases or fail to reject unrelated content. It is disabled in normal search by default. The bicycle set uses different documents and was created without model scores, but it is public, small and not blinded; it is not a substitute for an independent evaluation set.
+
+The output reports supporting-passage ranks, unwanted results for unanswered questions, process wall times and rain-day candidate diagnostics. Timings include Python startup and may include a model load; cache warming and run order can affect them, so they are not controlled latency benchmarks. Inspect the candidate marker, score and `passes_filters` to see whether the rain-day passage was retrieved and what happened to it. Outputs and indexes are saved to an isolated temporary directory printed at the start; they do not change your normal config or index. The full run may take several minutes and the 4B model requires a separate download. Check the logs, verify supporting text by hand, and repeat on genuinely independent material before selecting defaults.
+
+Both models use the same thresholds and Qwen prompt template for an initial comparison, not separate model-specific calibration. Similarity values can differ between embedding models, so an apparent improvement or regression may reflect the thresholds as well as retrieval quality. Do not copy thresholds from one model to another without evaluating them.
+
 ## Run on an isolated index
 
 Install the dependencies and start Ollama with `qwen3-embedding:0.6b`, as described in the README. From the repository root, the following creates a temporary config, database, and log folder; it does not replace your normal index. Keep the terminal open so `BENCH_DIR` is available for the commands below.

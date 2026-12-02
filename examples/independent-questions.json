@@ -1,0 +1,26 @@
+{
+  "_readme": "Fresh fictional bicycle-workshop corpus and questions. These were created after earlier landscaping experiments; no model scores were used to select them. They are not a private or blinded benchmark.",
+  "collection": "independent",
+  "questions": [
+    {"q":"What time does the workshop open on weekdays?","expected":["workshop-handbook.md"],"expected_text":"9:00 AM"},
+    {"q":"What happens to appointments on a public holiday?","expected":["workshop-handbook.md"],"expected_text":"next working day"},
+    {"q":"What color tag marks a bike waiting for parts?","expected":["workshop-handbook.md"],"expected_text":"yellow tag"},
+    {"q":"Where are torque wrenches stored after a shift?","expected":["workshop-handbook.md"],"expected_text":"locked cabinet"},
+    {"q":"How much is a brake adjustment?","expected":["workshop-services.md"],"expected_text":"$25 per bicycle"},
+    {"q":"How long is an estimate valid?","expected":["workshop-services.md"],"expected_text":"14 days"},
+    {"q":"When do customers pay for a repair?","expected":["workshop-services.md"],"expected_text":"collects the bicycle"},
+    {"q":"What Saturday collection hours were agreed?","expected":["workshop-meeting.md"],"expected_text":"10 AM to noon"},
+    {"q":"What color is the repair stand the manager will order?","expected":["workshop-meeting.md"],"expected_text":"blue repair stand"},
+    {"q":"What training will mechanics attend in September?","expected":["workshop-meeting.md"],"expected_text":"wheel-building class"}
+  ],
+  "off_topic": [
+    "How much does electric bike battery replacement cost?",
+    "What is the warranty period for brake adjustments?",
+    "What is the maximum capacity of the locked cabinet?",
+    "Which manufacturer supplies the blue repair stand?",
+    "How long does wheel truing take in hours?",
+    "When are employees paid overtime?",
+    "What happens to repair appointments during a snowstorm?",
+    "Who wrote Moby-Dick?"
+  ]
+}

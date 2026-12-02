@@ -221,10 +221,14 @@ def distinctive_singleton(collection, query, text):
 
 
 def passes_floor(score, has_rare_word, floor, lex_floor, *, evidence_count=0, weak_min_evidence=0, strong=0.60,
-                 distinctive=False):
+                 distinctive=False, all_min_evidence=0):
     """Apply the similarity floor and optional evidence requirement to weak results."""
     accepted = score >= floor or (score >= lex_floor and has_rare_word)
-    return accepted and (score >= strong or evidence_count >= weak_min_evidence or (distinctive and score >= floor))
+    if not accepted:
+        return False
+    if score >= strong:
+        return evidence_count >= all_min_evidence
+    return evidence_count >= max(weak_min_evidence, all_min_evidence) or (distinctive and score >= floor and all_min_evidence == 0)
 
 
 _df = {}
@@ -430,11 +434,13 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
         lex = any(re.search(r"\b" + re.escape(w) + r"\b", h["text"].lower()) for w in rare)
         # floor override is for diagnostics/calibration; it must return all candidates.
         min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0))) if floor is None else 0
+        all_evidence = int(ccfg.get("all_min_evidence", s.get("all_min_evidence", 0))) if floor is None else 0
         singleton = bool(ccfg.get("weak_distinctive_singleton", s.get("weak_distinctive_singleton", False)))
         distinct = (singleton and min_evidence > 0 and score >= hi and score < float(s["strong"])
                     and distinctive_singleton(collection, query, h["text"]))
         return passes_floor(score, lex, hi, lo, evidence_count=len(evidence_terms(query, h["text"])),
-                            weak_min_evidence=min_evidence, strong=float(s["strong"]), distinctive=distinct)
+                            weak_min_evidence=min_evidence, strong=float(s["strong"]), distinctive=distinct,
+                            all_min_evidence=all_evidence)
 
     scored = [(cosine(qvec, h["vector"]), h) for h in hits]
     kept = [(sc, h) for sc, h in scored if counts(sc, h)]

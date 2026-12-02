@@ -60,6 +60,13 @@ class WeakEvidenceTests(unittest.TestCase):
         self.assertTrue(R.passes_floor(.65, False, .52, .4, weak_min_evidence=2))
         self.assertFalse(R.passes_floor(.39, True, .52, .4, evidence_count=3, weak_min_evidence=2))
 
+    def test_experimental_all_candidate_evidence_can_filter_strong_match(self):
+        self.assertTrue(R.passes_floor(.75, True, .52, .4, evidence_count=0))
+        self.assertFalse(R.passes_floor(.75, True, .52, .4, evidence_count=0, all_min_evidence=2))
+        self.assertTrue(R.passes_floor(.75, True, .52, .4, evidence_count=2, all_min_evidence=2))
+        self.assertFalse(R.passes_floor(.55, True, .52, .4, evidence_count=1, weak_min_evidence=2,
+                                        distinctive=True, all_min_evidence=2))
+
     def test_expected_marker_must_match_correct_file_and_passage(self):
         hits = [{"file": "right.md", "text": "Unrelated text"},
                 {"file": "wrong.md", "text": "the right answer"},

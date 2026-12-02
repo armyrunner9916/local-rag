@@ -52,12 +52,13 @@ def main():
     best = lambda fs: max((x["score"] for x in fs), default=0.0)
     best_expected = lambda fs: max((x["score"] for x in fs if x["expected"]), default=0.0)
     min_evidence = int(ccfg.get("weak_min_evidence", s.get("weak_min_evidence", 0)))
+    all_evidence = int(ccfg.get("all_min_evidence", s.get("all_min_evidence", 0)))
     grid = []
     for F in FLOORS:
         for L in (x for x in LEX_FLOORS if x <= F):
             ok = lambda x: R.passes_floor(x["score"], x["lex"], F, L, evidence_count=x["evidence"],
                                           weak_min_evidence=min_evidence, strong=float(s["strong"]),
-                                          distinctive=x["distinctive"])
+                                          distinctive=x["distinctive"], all_min_evidence=all_evidence)
             grid.append({"floor": F, "lex_floor": L, "kept": sum(any(ok(x) and x["expected"] for x in fs) for _, fs in P),
                          "leaked": sum(any(ok(x) for x in fs) for _, fs in N)})
     pmin = min((best_expected(fs) for _, fs in P), default=0.0)
