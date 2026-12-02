@@ -212,27 +212,83 @@ def query_date(q):
 
 
 # ---- Optional live-file route ----------------------------------------------
-def _live_route(query):
-    """If the config has a live_files entry whose pattern matches the question, answer from those files instead of
-    the index (for facts like current prices that must never come from an old document). Empty by default."""
-    lf = load_config().get("live_files") or {}
+def _live_route(query, collection, include_internal=False, include_superseded=False):
+    """Read a collection's explicitly configured live files under the normal ingestion policy.
+
+    Live files must also be included collection sources. This route never falls back to the index when
+    its pattern matches: a blocked, empty, or unreadable source must not yield a potentially stale answer.
+    """
+    import ingest
+
+    cfg = load_config()
+    ccfg = collection_config(collection, cfg)
+    legacy = cfg.get("live_files") or {}
+    if legacy.get("question_pattern") and legacy.get("files"):
+        raise ValueError("global live_files is no longer supported; move it into the intended collection")
+    lf = ccfg.get("live_files") or {}
     pat, files = lf.get("question_pattern") or "", lf.get("files") or []
     if not pat or not files or not re.search(pat, query, re.I):
         return None
+
+    guard = ingest.Guard(cfg, ccfg)
+    mode = ccfg.get("sensitive_mode", "drop_sentence")
+    if mode not in ("drop_sentence", "skip_file", "off"):
+        raise ValueError(f"invalid sensitive_mode: {mode!r}")
+    rx = ingest.sensitive_regex(cfg.get("sensitive_terms", []) + ccfg.get("sensitive_terms", []))
     limit = int(lf.get("max_chars", 4000))
+    if limit <= 0:
+        raise ValueError("live_files max_chars must be positive")
     out = []
     for f in files:
         p = resolve_path(f)
+        resolved = p.resolve()
+        rel = None
+        # A live file must be a supported, included source for this collection and cannot escape a
+        # configured folder through a symlink. Evaluate exclusions against both the requested and real path.
+        for source in ccfg.get("sources", []):
+            root = resolve_path(source["path"])
+            exts = {e.lower() for e in source.get("extensions", sorted(ingest.SUPPORTED))}
+            if p.suffix.lower() not in exts or p.suffix.lower() not in ingest.SUPPORTED:
+                continue
+            if source.get("type", "folder") == "file":
+                if p.absolute() == root.absolute() and resolved == root.resolve():
+                    rel = p.name
+                    break
+            else:
+                try:
+                    relative = p.absolute().relative_to(root.absolute())
+                    resolved.relative_to(root.resolve())
+                except ValueError:
+                    continue
+                if len(relative.parts) == 1 or source.get("recursive", False):
+                    if not p.name.startswith("."):
+                        rel = str(relative)
+                        break
+        why = guard.refuse_reason(p)
+        if rel is None or why:
+            raise ValueError(f"live file is not an allowed source for collection {collection!r}: {p}")
+        status, audience, kind = ingest.labels(p, rel, ccfg)
+        if (status == "superseded" and not include_superseded) or (audience == "internal" and not include_internal):
+            continue
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")[:limit]
-            date = dt.date.fromtimestamp(p.stat().st_mtime).isoformat()
-            status = "live"
-        except OSError as e:
-            log_error("live_files", e, query=str(p))
-            text, date, status = f"Could not read {p.name} ({type(e).__name__}). Don't answer this from memory.", "", "unreadable"
-        out.append({"file": p.name, "source_path": str(p), "date": date, "page": 0, "score": None, "match": None,
-                    "status": status, "audience": "general", "doc_kind": "live file", "text": text})
-    return {"route": "live_files", "note": lf.get("note") or "Answered from the live files, not the document index.",
+            pages = ingest.extract(p)
+            if mode == "skip_file" and rx and rx.search("\n".join(text for _, text in pages)):
+                continue
+            date, date_source = ingest.doc_date(p, ccfg.get("date_overrides", {}))
+            for page, text in pages:
+                if mode == "drop_sentence":
+                    text, _ = ingest.drop_sensitive(text, rx)
+                text = text[:limit].strip()
+                if text:
+                    out.append({"file": rel, "source_path": ingest._display(p), "date": date,
+                                "date_source": date_source, "page": page or 0, "score": None, "match": None,
+                                "status": status, "audience": audience, "doc_kind": kind, "text": text})
+        except (OSError, ValueError) as e:
+            log_error("live_files", e, query=str(p), collection=collection)
+            raise RuntimeError(f"could not read live file {p.name}; no live results returned") from e
+    if not out:
+        return {"route": "not_found", "note": "No eligible content found in the configured live files.", "results": []}
+    return {"route": "live_files", "note": lf.get("note") or "Retrieved from the live files, not the document index.",
             "results": out}
 
 
@@ -289,7 +345,7 @@ def _search(query, collection=None, top_k=5, include_internal=False, include_sup
     base = {"query": query, "collection": collection, "include_internal": bool(include_internal),
             "include_superseded": bool(include_superseded)}
 
-    live = _live_route(query)
+    live = _live_route(query, collection, include_internal, include_superseded)
     if live:
         return {**base, **live, "results": live["results"][:top_k]}
 

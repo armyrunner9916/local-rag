@@ -107,17 +107,15 @@
       "floor": 0.52,
       "lex_floor": 0.40,
       "questions": "examples/sample-questions.json",
+      "live_files": {
+        "_note": "Optional. Files must also be included collection sources and pass exclusion, sensitive-term and label rules. When the pattern matches, search does not fall back to the index.",
+        "question_pattern": "",
+        "files": [],
+        "max_chars": 4000
+      },
       "self_test": {
         "must_allow": ["examples/sample-docs/employee-handbook.md"]
       }
     }
-  },
-
-  "live_files": {
-    "_note": "Optional. When a question matches question_pattern, the answer comes from these files (read live) instead of the index, for facts like current prices that must never come from an old document. Empty by default.",
-    "question_pattern": "",
-    "files": [],
-    "max_chars": 4000,
-    "note": "Answered from the live files, not the document index."
   }
 }
